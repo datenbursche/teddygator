@@ -8,7 +8,7 @@ TeddyCloud is brilliant. What it makes possible with a Toniebox is unmatched, an
 
 But we came to it from the Toniebox itself, where a child puts a figure on the box and the story begins. Nothing to learn, nothing to explain. We wanted everyday life with TeddyCloud to feel the same: as easy as putting a Tonie on the box.
 
-That is what TeddyGator is for. Pick a story, place a chip on the box, done. It takes care of converting, checking, naming and new episodes. What is left for you is the label: print it, find the scissors, cut it out.
+That is what TeddyGator is for. Pick a story, place a chip on the box, done. It takes care of converting, checking, naming and new episodes. And when Grandpa reads a story into a phone, that recording becomes a Tonie too, cleaned up and as loud as a bought one. What is left for you is the label: print it, find the scissors, cut it out.
 
 ## What it is
 
@@ -28,7 +28,7 @@ Pictures from the demo. All stories and covers are invented.
 - **Audiobooks:** pick a single audiobook or follow a whole series. New episodes appear on the shelf by themselves, one or several per chip, suggested by how long they are.
 - **Programmes:** radio shows and podcasts on a chip that always plays the latest episode. It changes by itself when a new one comes out.
 - **Music:** albums by artist, year or title, or a mixtape of single songs in your own order.
-- **Your files:** upload MP3s and other sound files. Set start and end, shorten long pauses, and choose how it should sound. Noise is removed, everything becomes equally loud, and a short before and after lets you compare. The original is kept.
+- **Your files:** upload your own recordings and MP3s, cut them and let them be polished. See [Your own recordings](#your-own-recordings).
 - **Choose what goes on:** chapters are grouped into stories, and every story can be left out.
 - **Prepare:** TeddyCloud converts the audio. TeddyGator then compares the length and only releases a file if nothing is missing.
 - **Fill chips:** place a chip on the box, done. An empty chip is filled at once, a used one only after you confirm it, a bought figure never. The last step can be undone.
@@ -43,6 +43,28 @@ Pictures from the demo. All stories and covers are invented.
 Non-stop content (internet radio, shuffled music, random stories) can be set up and listened to in the browser. Putting it on chips is switched off, because TeddyCloud 0.7.1 crashes when such a chip is taken off and put back ([issue 606](https://github.com/toniebox-reverse-engineering/teddycloud/issues/606)). See `LIVE_CHIPS` in `docs/DEPLOY.md`.
 
 Not built yet: checking whether a box has already downloaded a story, cover cleaning.
+
+## Your own recordings
+
+The best stories are not in any library: Grandpa reading aloud, the children making up a radio play, a message from far away. They rarely sound good, though. The fridge hums, one part is too quiet, and there are long gaps in between.
+
+![A recording is cut and polished](docs/images/recordings.png)
+
+1. **Upload:** one or many files from your phone or computer, MP3 and all common formats.
+2. **Mix:** set start and end, put the parts in order, shorten long pauses, add a picture.
+3. **Master:** choose one of five ways to sound. No mixing desk, no audio knowledge needed.
+
+| | |
+|---|---|
+| **Reading chair** | no noise, a warm and calm voice |
+| **Old tape** | strong noise removal, for old and dull recordings |
+| **Told outdoors** | wind and birds stay, just quieter |
+| **Only equally loud** | for music and finished stories |
+| **Unchanged** | exactly as the file is |
+
+"Before" and "After" let you compare before you decide. Except for "Unchanged", everything ends up at the same loudness, so nobody has to reach for the ears of the box between two stories. The noise is removed by [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) on your own server. No recording leaves your home, and the original is always kept.
+
+For music there is the **mixtape**: single songs from different albums, in your own order, on one chip.
 
 ## Try it without a box
 
