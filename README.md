@@ -1,8 +1,20 @@
 # TeddyGator
 
+**The hardest part of making your own Tonie should be cutting out the picture.**
+
+## Why
+
+TeddyCloud is brilliant. What it makes possible with a Toniebox is unmatched, and TeddyGator would be nothing without it.
+
+But we came to it from the Toniebox itself, where a child puts a figure on the box and the story begins. Nothing to learn, nothing to explain. We wanted everyday life with TeddyCloud to feel the same: as easy as putting a Tonie on the box.
+
+That is what TeddyGator is for. Pick a story, place a chip on the box, done. It takes care of converting, checking, naming and new episodes. What is left for you is the label: print it, find the scissors, cut it out.
+
+## What it is
+
 A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from the ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and no account is needed.
 
-TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or any maker of audio boxes and figures.
+TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or tonies, the maker of the Toniebox.
 
 | | |
 |---|---|
