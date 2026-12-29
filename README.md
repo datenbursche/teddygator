@@ -6,13 +6,13 @@
 
 TeddyCloud is brilliant. What it makes possible with a Toniebox is unmatched, and TeddyGator would be nothing without it.
 
-But we came to it from the Toniebox itself, where a child puts a figure on the box and the story begins. Nothing to learn, nothing to explain. We wanted everyday life with TeddyCloud to feel the same: as easy as putting a Tonie on the box.
+But I came to it from the Toniebox itself, where a child puts a figure on the box and the story begins. Nothing to learn, nothing to explain. Making a Tonie of my own was a different matter: I had a runbook, and I had to work through it every single time. Often that was enough to put me off, and the new Tonie never got made.
 
-That is what TeddyGator is for. Pick a story, place a chip on the box, done. It takes care of converting, checking, naming and new episodes. And when Grandpa reads a story into a phone, that recording becomes a Tonie too, cleaned up and as loud as a bought one. What is left for you is the label: print it, find the scissors, cut it out.
+At some point I thought: the crafting should be the most work. Not the converting, not the assigning, not the checking whether it all worked. So I built TeddyGator, together with Claude Code. Pick a story, place a chip on the box, done. What is left is the label: print it, find the scissors, cut it out.
 
 ## What it is
 
-A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from the ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and no account is needed.
+A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from the ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and you do not have to sign up anywhere.
 
 TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or tonies, the maker of the Toniebox.
 
@@ -24,6 +24,8 @@ TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobo
 Pictures from the demo. All stories and covers are invented.
 
 ## What it does
+
+If you already run Audiobookshelf or Navidrome, your stories and your music are all there. They just need a way onto the box. Enter the address and your credentials once on the settings page, and TeddyGator shows you what you have. From then on it takes a few clicks to decide what goes on a Tonie. The ARD Audiothek works without any credentials, and your own files are simply uploaded.
 
 - **Audiobooks:** pick a single audiobook or follow a whole series. New episodes appear on the shelf by themselves, one or several per chip, suggested by how long they are.
 - **Programmes:** radio shows and podcasts on a chip that always plays the latest episode. It changes by itself when a new one comes out.
@@ -46,7 +48,9 @@ Not built yet: checking whether a box has already downloaded a story, cover clea
 
 ## Your own recordings
 
-The best stories are not in any library: Grandpa reading aloud, the children making up a radio play, a message from far away. They rarely sound good, though. The fridge hums, one part is too quiet, and there are long gaps in between.
+My kids have a Tonie that relatives made for them. Everyone read a story, each with the voice recorder on their own phone. It is a lovely present, and it was almost impossible to listen to. One voice was close to the microphone with every P and B popping, the next one far away, and all of it much too quiet. With the volume limit of the box on top, you could hardly hear it. It was no good for falling asleep either: ASMR one moment, drill instructor the next.
+
+I did not want to ask anyone to record it again, or to explain microphones to the family. People should just read into their phones, and TeddyGator does the rest: it takes out the noise and brings every recording to the same loudness, about that of a bought story. That is what the kids are used to, and their parents too.
 
 ![A recording is cut and polished](docs/images/recordings.png)
 
@@ -62,7 +66,7 @@ The best stories are not in any library: Grandpa reading aloud, the children mak
 | **Only equally loud** | for music and finished stories |
 | **Unchanged** | exactly as the file is |
 
-"Before" and "After" let you compare before you decide. Except for "Unchanged", everything ends up at the same loudness, so nobody has to reach for the ears of the box between two stories. The noise is removed by [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) on your own server. No recording leaves your home, and the original is always kept.
+"Before" and "After" let you compare before you decide. Except for "Unchanged", everything ends up at the same loudness. The noise is removed by [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) on your own server. No recording leaves your home, and the original is always kept.
 
 For music there is the **mixtape**: single songs from different albums, in your own order, on one chip.
 

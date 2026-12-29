@@ -2,6 +2,11 @@
 
 Newest first. Written for people who use TeddyGator, not for the commit log.
 
+## Unreleased
+
+### Changed
+- **README:** says more personally why TeddyGator exists, how your libraries are connected and why own recordings are polished.
+
 ## 0.16.1 – 2026-12-29
 
 ### Fixed
