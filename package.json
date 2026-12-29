@@ -1,0 +1,21 @@
+{
+  "name": "teddygator",
+  "version": "0.16.1",
+  "description": "A friendly gateway that puts your own stories on chips, on top of TeddyCloud",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun src/server/main.ts",
+    "demo": "bun tests/demo.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

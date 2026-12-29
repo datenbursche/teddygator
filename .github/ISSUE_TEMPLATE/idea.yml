@@ -1,0 +1,8 @@
+name: Idea
+description: English or German, both are fine.
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: What would you like to do, and why is it difficult today? }
+    validations: { required: true }

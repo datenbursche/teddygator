@@ -1,0 +1,20 @@
+name: Something does not work
+description: English or German, both are fine.
+labels: [bug]
+body:
+  - type: markdown
+    attributes: { value: "Please leave out keys, passwords, chip numbers and tokens, also in pictures and logs." }
+  - type: textarea
+    id: what
+    attributes: { label: What happened, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: How can it be seen again? }
+  - type: input
+    id: versions
+    attributes: { label: Versions, placeholder: "TeddyGator 0.16.1, TeddyCloud 0.7.1, Docker or Bun" }
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes: { label: Device and browser, placeholder: "iPhone, Safari" }

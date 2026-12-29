@@ -1,0 +1,80 @@
+# TeddyGator
+
+A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from the ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and no account is needed.
+
+TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or any maker of audio boxes and figures.
+
+| | |
+|---|---|
+| ![The shelf with all content](docs/images/shelf.png) | ![All chips and what they play](docs/images/chip.png) |
+| ![Labels to print](docs/images/labels.png) | ![Finding music](docs/images/music.png) |
+
+Pictures from the demo. All stories and covers are invented.
+
+## What it does
+
+- **Audiobooks:** pick a single audiobook or follow a whole series. New episodes appear on the shelf by themselves, one or several per chip, suggested by how long they are.
+- **Programmes:** radio shows and podcasts on a chip that always plays the latest episode. It changes by itself when a new one comes out.
+- **Music:** albums by artist, year or title, or a mixtape of single songs in your own order.
+- **Your files:** upload MP3s and other sound files. Set start and end, shorten long pauses, and choose how it should sound. Noise is removed, everything becomes equally loud, and a short before and after lets you compare. The original is kept.
+- **Choose what goes on:** chapters are grouped into stories, and every story can be left out.
+- **Prepare:** TeddyCloud converts the audio. TeddyGator then compares the length and only releases a file if nothing is missing.
+- **Fill chips:** place a chip on the box, done. An empty chip is filled at once, a used one only after you confirm it, a bought figure never. The last step can be undone.
+- **Listen first:** play what is on the shelf, on a chip or still at its source, in a small player that goes on while you look around.
+- **Look after chips:** see what every chip plays, repair chips whose name and content do not match, and read right there how the box is told to load new content.
+- **Covers stay current:** change a cover in Audiobookshelf or Navidrome and it reaches TeddyCloud and the chips within half an hour, without converting the sound again.
+- **Everything in one place:** the shelf also shows files that were in TeddyCloud before and what bought figures have loaded.
+- **Messages:** if updating fails for more than a day, you hear about it through Home Assistant, [ntfy](https://ntfy.sh) or your own webhook. Optional.
+- **Print labels:** round, 40 mm, or 84 × 52 mm for cards of credit card size, cover in front and titles on the back, on plain A4. For everything on the shelf, also a whole shelf at once.
+- German and English, dark and light, made for the phone first.
+
+Non-stop content (internet radio, shuffled music, random stories) can be set up and listened to in the browser. Putting it on chips is switched off, because TeddyCloud 0.7.1 crashes when such a chip is taken off and put back ([issue 606](https://github.com/toniebox-reverse-engineering/teddycloud/issues/606)). See `LIVE_CHIPS` in `docs/DEPLOY.md`.
+
+Not built yet: checking whether a box has already downloaded a story, cover cleaning.
+
+## Try it without a box
+
+```bash
+bun install
+bun run demo
+```
+
+Open `http://<your computer>:8099`. All stories are invented. To place a chip in the demo, open `http://<your computer>:8100/place?chip=empty` (or `used`, `bought`).
+
+## Run it
+
+```bash
+docker run -d --name teddygator --restart unless-stopped -e TZ=Europe/Berlin \
+  -p 8099:8099 -v teddygator-data:/data ghcr.io/datenbursche/teddygator:0.16
+```
+
+Then open `http://<server>:8099`. Everything else is in [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## How it is built
+
+Bun and TypeScript, SQLite for its own data, Preact for the pages. One process, no build step.
+
+| Path | Content |
+|---|---|
+| `src/server/teddycloud.ts`, `audiobookshelf.ts` | the two services it talks to |
+| `src/server/library.ts` | series, preparing, checking |
+| `src/server/mapping.ts` | rules for filling chips |
+| `src/server/stories.ts` | turns chapters into stories |
+| `src/server/covers.ts` | small copies of the covers, so that pages do not wait for a slow source |
+| `src/server/uploads.ts`, `sound.ts` | own recordings, and how they are cut and polished |
+| `src/server/notify.ts` | messages when updating keeps failing |
+| `src/web/paper.ts` | the sheets as a PDF, for iPhone and iPad |
+| `src/web/` | pages, texts in `locales/` |
+| `tests/` | tests, invented services, demo |
+| `DESIGN.md` | colours, fonts and rules of the look |
+
+```bash
+bun test
+bun run typecheck
+```
+
+`src/web/tokens.css` is generated from `DESIGN.md`. A new language is one more file in `src/web/locales/` and one line in `src/web/i18n.ts`.
+
+## Licence
+
+[AGPL-3.0](LICENSE). The fonts Baloo 2 and Hanken Grotesk are under the SIL Open Font License, their licence texts are in `assets/fonts/`.
