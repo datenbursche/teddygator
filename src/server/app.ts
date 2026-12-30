@@ -5,7 +5,8 @@ import { Audiobookshelf, matchesRule, type Book, type SeriesRule } from "./audio
 import { coverOf, fingerprint, Library, MAX_CHAPTERS, PrepareError, selected, type Meter, type Splitter } from "./library.ts";
 import { Covers } from "./covers.ts";
 import { Broadcaster, findStream, LiveError, stations, type Live } from "./live.ts";
-import { classify, Mapping, MappingError } from "./mapping.ts";
+import { classify, isLive, Mapping, MappingError, refused } from "./mapping.ts";
+import { Attempts, hostAllowed, hostName, readJson, TooLarge, unknownHost } from "./guard.ts";
 import { Navidrome, type AlbumOrder, type SongPlace } from "./navidrome.ts";
 import { isArd, isMusic, isOwn, SourceError, Sources } from "./sources.ts";
 import { PRESETS, type Preset } from "./sound.ts";
@@ -15,21 +16,26 @@ import { nameOf, storedName, type StoredFile } from "./stories.ts";
 import { Known } from "./known.ts";
 import { type Channel, Notices, NotifyError, NOTIFY_KINDS, targets } from "./notify.ts";
 import { isFinishedFile, Listening } from "./listen.ts";
-import { isBlank, isBought, RUID, TeddyCloud, TeddyCloudError, type Box } from "./teddycloud.ts";
+import { isBlank, isBought, RUID, TeddyCloud, TeddyCloudError, type Box, type ChipContent } from "./teddycloud.ts";
+import type { Target } from "./mapping.ts";
+import { VERSION } from "./version.ts";
 
 class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
 function need(ok: unknown, code: string, status = 400): asserts ok { if (!ok) throw new HttpError(status, code); }
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) => Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
 const httpUrl = (value: string) => { try { return /^https?:$/.test(new URL(value).protocol); } catch { return false; } };
 
-export interface AppOptions { store: Store; workDir: string; /** Where own recordings are kept. */ uploadDir?: string; /** Where small copies of the covers are kept. */ coverDir?: string; split?: Splitter; measure?: Meter; /** Only the tests ask somebody else. */ ardApi?: string; radioApi?: string; /** Endless content may go on chips. Off, because TeddyCloud 0.7.1 crashes when such a chip is taken off and put back (toniebox-reverse-engineering/teddycloud#606). */ liveChips?: boolean; /** Address TeddyCloud reaches this service at, if not the one in the browser. */ publicUrl?: string; live?: ConstructorParameters<typeof Broadcaster>[3]; assets: (path: string) => Response | null | Promise<Response | null> }
+export interface AppOptions { store: Store; workDir: string; /** Where own recordings are kept. */ uploadDir?: string; /** Where small copies of the covers are kept. */ coverDir?: string; split?: Splitter; measure?: Meter; /** Only the tests ask somebody else. */ ardApi?: string; radioApi?: string; /** Endless content may go on chips. Off, because TeddyCloud 0.7.1 crashes when such a chip is taken off and put back (toniebox-reverse-engineering/teddycloud#606). */ liveChips?: boolean; /** Address TeddyCloud reaches this service at, if not the one in the browser. */ publicUrl?: string; /** Names the service answers to besides addresses and names of the home network, "*" for any. Only asked for while no password is set. */ allowedHosts?: string[]; /** How many covers of each source are fetched before anybody asks for them. */ coversAhead?: number; live?: ConstructorParameters<typeof Broadcaster>[3]; assets: (path: string) => Response | null | Promise<Response | null> }
 
-export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, coverDir = `${workDir}-covers`, split, measure, ardApi, radioApi, liveChips = false, publicUrl, live: liveOptions, assets }: AppOptions) {
+export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, coverDir = `${workDir}-covers`, split, measure, ardApi, radioApi, liveChips = false, publicUrl, allowedHosts = [], coversAhead = 1000, live: liveOptions, assets }: AppOptions) {
   const cloud = new TeddyCloud(() => store.settings().teddycloudUrl);
   const books = new Audiobookshelf(() => { const s = store.settings(); return { url: s.audiobookshelfUrl, token: s.audiobookshelfToken, libraries: s.audiobookshelfLibraries }; });
   const ard = new Ard(() => store.settings().ardOn, ardApi);
   const music = new Navidrome(() => { const s = store.settings(); return { url: s.navidromeUrl, user: s.navidromeUser, password: s.navidromePassword }; });
-  const uploads = new Uploads(store, uploadDir, { ready: async (upload) => void (await library.addOwn(`own-${upload.id}`, uploadCover(upload))), onShelf: (id) => !!shelfItem(id) });
+  const uploads = new Uploads(store, uploadDir, { ready: async (upload) => {
+    // The shelf may be busy with the version before for a moment longer. The polished one must not count as failed for that.
+    for (let tries = 0; ; tries++) try { return void (await library.addOwn(`own-${upload.id}`, uploadCover(upload))); } catch (error) { if (!(error instanceof PrepareError && error.code === "too-late") || tries >= 40) throw error; await Bun.sleep(250); }
+  }, onShelf: (id) => !!shelfItem(id) });
   const shelfItem = (id: string) => store.items().find((item) => uploadId(item.parts[0]?.bookId ?? "") === id);
   const uploadView = (upload: Upload) => ({ ...upload, tracks: upload.tracks.map(({ made, ...track }) => ({ ...track, polished: made?.seconds ?? null })), item: shelfItem(upload.id)?.id ?? null });
   const sources = new Sources(books, ard, music, uploads);
@@ -56,6 +62,12 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     }
     return boxCache.boxes;
   };
+  /** The page asks for its state every few seconds and shows nothing before the first answer. A TeddyCloud that is switched off must not keep it waiting. */
+  const boxesSoon = (): Promise<Box[]> => {
+    const asked = boxes();
+    asked.catch(() => { /* reported by whoever waits for it */ });
+    return Promise.race([asked, Bun.sleep(2_500).then(() => { if (boxCache && Date.now() - boxCache.at < 60_000) return boxCache.boxes; throw new TeddyCloudError("busy", "TeddyCloud did not answer in time"); })]);
+  };
   const currentBox = (list: Box[]) => { const saved = store.settings().box; return list.find((box) => box.id === saved)?.id ?? (list.length === 1 ? list[0]!.id : null); };
   const tags = (box: string, otherwise?: Awaited<ReturnType<TeddyCloud["tags"]>>) => {
     const key = `${cloud.url} ${box}`;
@@ -64,8 +76,10 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
   };
   const publicSettings = () => {
     const { passwordHash, audiobookshelfToken, navidromePassword, notifyToken, notifyPage: _p, notifyLanguage: _l, knownBoxes: _, ...rest } = store.settings();
-    return { ...rest, hasPassword: !!passwordHash, hasAudiobookshelfToken: !!audiobookshelfToken, hasNavidromePassword: !!navidromePassword, hasNotifyToken: !!notifyToken };
+    return { ...rest, notifyUrl: veiled(rest.notifyUrl), hasPassword: !!passwordHash, hasAudiobookshelfToken: !!audiobookshelfToken, hasNavidromePassword: !!navidromePassword, hasNotifyToken: !!notifyToken };
   };
+  /** With ntfy and webhooks the address is the key, so only where it leads is shown. The page sends this back to say "as it is". */
+  const veiled = (address: string) => { try { const url = new URL(address); return url.pathname.length > 1 || url.search ? `${url.origin}/…` : address; } catch { return address; } };
   const cookie = (request: Request) => request.headers.get("cookie")?.match(/(?:^|;\s*)tg_session=([\w-]+)/)?.[1] ?? "";
   const signedIn = (request: Request) => !store.settings().passwordHash || (sessions.get(cookie(request)) ?? 0) > Date.now();
 
@@ -74,7 +88,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     let list: Box[] = [], connection: "ok" | "missing" | "unreachable" = settings.teddycloudUrl ? "ok" : "missing";
     let onChip: string[] = [];
     if (connection === "ok") try {
-      list = await boxes();
+      list = await boxesSoon();
       const box = currentBox(list) ?? list[0]?.id;
       if (box) onChip = [...new Set((await tags(box, [])).map((tag) => tag.source).filter(Boolean))];
     } catch { connection = "unreachable"; }
@@ -82,7 +96,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     // The boxes of the first visit are the household, only later ones are news.
     if (!known.length && list.length) store.saveSettings({ knownBoxes: (known = list.map((box) => box.id)) });
     return {
-      connection, boxes: list.map((box) => ({ ...box, isNew: !known.includes(box.id) })), box: currentBox(list), settings: publicSettings(), liveChips,
+      connection, boxes: list.map((box) => ({ ...box, isNew: !known.includes(box.id) })), box: currentBox(list), settings: publicSettings(), liveChips, version: VERSION,
       series: store.series().map(({ skipped: _, ...series }) => ({ ...series, next: series.newest ? nextMoment(series) : null })), items: store.items().map((item) => ({ ...item, onChip: !!item.source && onChip.includes(item.source) })),
       mapping: mapping?.view() ?? null,
     };
@@ -92,12 +106,19 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
   const chipView = async (box: string, only?: string) => {
     const items = store.items(), custom = await cloud.customTonies().catch(() => []), list = (await tags(box)).filter((tag) => tag.type === "tag" && RUID.test(tag.ruid) && (!only || tag.ruid === only));
     // Whether a chip is a bought figure is written on the chip only. Our own ones need no question. A few at a time, TeddyCloud drops connections otherwise.
-    const bought = new Set<string>(), ask = list.filter((tag) => !items.some((item) => item.source && item.source === tag.source) && !custom.some((tonie) => tonie.model === tag.tonieInfo?.model));
+    const bought = new Set<string>(), where = `${cloud.url} ${box}`, ask = list.filter((tag) => !items.some((item) => item.source && item.source === tag.source) && !custom.some((tonie) => tonie.model === tag.tonieInfo?.model));
     await Promise.all(Array.from({ length: 4 }, async () => {
       for (let tag = ask.pop(); tag; tag = ask.pop()) {
-        const chip = await cloud.chip(tag.ruid, box);
+        // What kind of chip it is never changes once it is known, so it is asked once and not with every look at the list.
+        let kind: "bought" | "blank" | "open" | "unreadable" | undefined = chipKinds.get(`${where} ${tag.ruid}`);
+        if (!kind) {
+          // One entry that cannot be read must not hide all the others. It counts as a figure, so nothing is ever written on it.
+          const chip = await cloud.chip(tag.ruid, box).catch((error) => { if (error instanceof TeddyCloudError && (error.code === "malformed" || error.code === "rejected")) return null; throw error; });
+          kind = !chip ? "unreadable" : isBought(chip) ? "bought" : isBlank(chip) ? "blank" : "open";
+          if (kind === "bought" || kind === "blank") { if (chipKinds.size > 5_000) chipKinds.clear(); chipKinds.set(`${where} ${tag.ruid}`, kind); }
+        }
         // Something is on it, but nothing proves a blank chip: then it is treated like a figure.
-        if (isBought(chip) || ((tag.source || tag.tonieInfo?.model) && !isBlank(chip))) bought.add(tag.ruid);
+        if (kind === "bought" || kind === "unreadable" || ((tag.source || tag.tonieInfo?.model) && kind !== "blank")) bought.add(tag.ruid);
       }
     }));
     return list.map((tag) => {
@@ -108,19 +129,22 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
         picture: tag.tonieInfo?.picture ?? "", tracks: tag.tonieInfo?.tracks ?? [], itemId: item?.id ?? null, own: !!entry, bought: bought.has(tag.ruid), claimed: tag.claimed, hidden: !!tag.hide,
         // Only our own stories are compared, because only there we know what belongs together.
         mismatch: !!item && !!model && item.model !== model ? { item: item.id } : null,
+        // The last change can be taken back as long as the chip still carries it, also after a restart or on another device.
+        undo: bought.has(tag.ruid) ? null : store.undoable(tag.ruid, tag.source, model),
       };
     });
   };
 
+  const chipKinds = new Map<string, "bought" | "blank">();
   const fileLists = new Map<string, Known<Awaited<ReturnType<TeddyCloud["audioFiles"]>>>>();
+  // Our own files change only when we make or remove one. Then the next look reads the folders anew, otherwise the list of a moment ago will do.
+  cloud.filesChanged = () => fileLists.forEach((list) => list.touch());
   /** What lies in TeddyCloud without being one of our stories: files made elsewhere, and what bought figures have loaded. */
   const libraryView = async (): Promise<StoredFile[]> => {
     const list = await boxes();
     if (!fileLists.has(cloud.url)) fileLists.set(cloud.url, new Known(() => cloud.audioFiles()));
-    // Always asked anew: a file deleted just now would otherwise show up as one made elsewhere.
-    const lists = fileLists.get(cloud.url)!;
-    lists.touch();
-    const files = await lists.get(), custom = await cloud.customTonies().catch(() => []), chips: Awaited<ReturnType<typeof chipView>> = [];
+    // Never an answer from before a change of our own: a file deleted just now would otherwise show up as one made elsewhere.
+    const files = await fileLists.get(cloud.url)!.current(), custom = await cloud.customTonies().catch(() => []), chips: Awaited<ReturnType<typeof chipView>> = [];
     // A figure may be known to one box only, and its content must not pass for a file of our own.
     for (const box of list) chips.push(...(await chipView(box.id)));
     const ours = new Set([...store.items().flatMap((item) => [item.source, ...(item.old ?? []).map((entry) => entry.source)]), ...store.unfinished.all().map((entry) => `lib://${entry.path}`)]);
@@ -146,23 +170,31 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
   };
   const written = () => { forgetTags(); placedCache = null; };
   /** Writes, and looks at the chip when the answer is lost: what counts is what is on it now. */
-  const putOn = async (ruid: string, box: string, content: Parameters<TeddyCloud["writeChip"]>[2]) => {
+  const putOn = async (ruid: string, box: string, content: Parameters<TeddyCloud["writeChip"]>[2], change?: { before: ChipContent; after: Target }) => {
+    // Noted before writing: if the answer gets lost and TeddyCloud does it later after all, what was on the chip is still known.
+    const undo = change ? store.record({ ruid, box, ...change }) : null;
     try { await cloud.writeChip(ruid, box, content); }
     catch (error) {
       const now = await cloud.chip(ruid, box).catch(() => null);
+      if (now && undo !== null && refused(error) && (now.source !== content.source || now.tonie_model !== content.tonie_model)) store.forget(undo);
       if (!now || now.source !== content.source || now.tonie_model !== content.tonie_model) throw error;
     } finally { written(); }
+    return undo;
   };
   /** While somebody fills chips, nobody else changes them. */
   const notFilling = () => need(!mapping || mapping.view().phase === "finished" || Date.now() - mappingPolled > 3_000, "in-use", 409);
 
-  const body = async (request: Request): Promise<any> => { try { return (await request.json()) ?? {}; } catch { throw new HttpError(400, "bad-request"); } };
+  /** Nothing a page sends is longer than a few lines. Only a backup may be large. */
+  const body = async (request: Request, max = 1024 * 1024): Promise<any> => { try { return (await readJson(request, max)) ?? {}; } catch (error) { throw error instanceof TooLarge ? new HttpError(413, "bad-request") : new HttpError(400, "bad-request"); } };
   const targetOf = (item: Item) => ({ id: item.id, source: item.source, model: item.model });
   const activeMapping = () => { need(mapping, "no-mapping", 409); return mapping; };
+  const arrival = (request: Request) => ({ stop: request.signal, length: /^\d+$/.test(request.headers.get("content-length") ?? "") ? Number(request.headers.get("content-length")) : undefined });
+  /** Asks a source with details that are not saved yet. Whatever goes wrong is a problem of that source, so the page can say what to check. */
+  const proven = async (code: "audiobookshelf" | "navidrome", work: () => Promise<unknown>) => { try { await work(); } catch (error) { throw error instanceof SourceError ? error : new SourceError(code, `${code} sent something unexpected: ${(error as Error).message}`, 404); } };
 
   type Handler = (request: Request, match: string[], url: URL) => Promise<Response> | Response;
   const routes: [string, RegExp, Handler][] = [
-    ["GET", /^\/api\/health$/, () => json({ ok: true })],
+    ["GET", /^\/api\/health$/, () => json({ ok: true, version: VERSION })],
     ["GET", /^\/api\/state$/, async () => json(await state())],
     ["PUT", /^\/api\/settings$/, async (request) => {
       const input = await body(request), patch: Partial<Settings> = {};
@@ -182,6 +214,8 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       if (typeof input.ardOn === "boolean") patch.ardOn = input.ardOn;
       if (["dark", "light", "auto"].includes(input.theme)) patch.theme = input.theme;
       if (["auto", "de", "en"].includes(input.language)) patch.language = input.language;
+      // "Like the device" is decided by a browser. What is written for a box needs to know the outcome.
+      if (input.spoken === "de" || input.spoken === "en") patch.spoken = input.spoken;
       if (typeof input.box === "string") { need((await boxes()).some((box) => box.id === input.box), "unknown-box"); patch.box = input.box; }
       const headers: Record<string, string> = {};
       if (typeof input.password === "string") {
@@ -190,6 +224,17 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
         sessions.clear();
         if (input.password) headers["Set-Cookie"] = session();
       }
+      // Tried before it is kept: a source with wrong details would show up as a tab and fail there again.
+      const wanted = { ...store.settings(), ...patch };
+      if ((patch.audiobookshelfUrl !== undefined || patch.audiobookshelfToken !== undefined) && wanted.audiobookshelfUrl && wanted.audiobookshelfToken) await proven("audiobookshelf", async () => {
+        const probe = new Audiobookshelf(() => ({ url: wanted.audiobookshelfUrl, token: wanted.audiobookshelfToken, libraries: null }));
+        await probe.libraries(true);
+        // A key that may look but not download would only fail much later, when a story is prepared.
+        const me = (await probe.request("/api/me", 10_000).then((response) => response.json(), () => null).catch(() => null)) as { permissions?: { download?: boolean } } | null;
+        if (me?.permissions?.download === false) throw new SourceError("audiobookshelf", "The user of this key may not download", 403);
+      });
+      if ((patch.navidromeUrl !== undefined || patch.navidromeUser !== undefined || patch.navidromePassword !== undefined) && wanted.navidromeUrl && wanted.navidromeUser && wanted.navidromePassword)
+        await proven("navidrome", () => new Navidrome(() => ({ url: wanted.navidromeUrl, user: wanted.navidromeUser, password: wanted.navidromePassword })).check());
       store.saveSettings(patch);
       if (patch.teddycloudUrl !== undefined) { boxCache = null; await endMapping(); }
       return json(publicSettings(), 200, headers);
@@ -207,7 +252,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     ["DELETE", /^\/api\/notify$/, () => { store.saveSettings({ notifyKind: "", notifyUrl: "", notifyToken: "", notifyTarget: "", notifyPage: "" }); return json(publicSettings()); }],
     ["GET", /^\/api\/backup$/, () => json(store.backup(), 200, { "Content-Disposition": `attachment; filename="teddygator-${new Date().toISOString().slice(0, 10)}.json"` })],
     ["POST", /^\/api\/backup$/, async (request) => {
-      const data = await body(request);
+      const data = await body(request, 64 * 1024 * 1024);
       need(data.teddygator === 1 && data.settings && [data.series, data.items, data.mappings, data.unfinished].every(Array.isArray) && data.items.every((item: any) => typeof item?.id === "string" && Array.isArray(item.parts)) && data.series.every((series: any) => typeof series?.id === "string" && series.rule), "bad-backup");
       need(store.empty, "not-empty", 409);
       try { store.restore(data); } catch { throw new HttpError(400, "bad-backup"); }
@@ -218,7 +263,12 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     ["POST", /^\/api\/check$/, async (request) => {
       const input = await body(request);
       need(typeof input.url === "string" && httpUrl(input.url), "bad-url");
-      return json({ boxes: await new TeddyCloud(() => input.url).boxes() });
+      // The first contact: whatever goes wrong here is most likely the address, so the answer says so and does not blame a busy box.
+      const probe = new TeddyCloud(() => input.url), answer = await probe.request("/api/getBoxes", {}, 5_000).then((response) => response.json(), (error) => error as Error).catch(() => null);
+      if (answer instanceof Error) console.error(`Checking a TeddyCloud address: ${answer.message}`);
+      need(!(answer instanceof TeddyCloudError && answer.code !== "rejected"), "check-unreachable", 502);
+      need(!(answer instanceof Error) && Array.isArray(answer?.boxes), "check-elsewhere", 502);
+      return json({ boxes: await probe.boxes() });
     }],
 
     ["GET", /^\/api\/libraries$/, async () => { need(books.configured, "not-configured", 409); return json(await books.libraries(true)); }],
@@ -326,10 +376,10 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     ["PATCH", /^\/api\/uploads\/([0-9a-f]{8})$/, async (request, [, id]) => json(uploadView(uploads.edit(id!, await body(request))))],
     ["DELETE", /^\/api\/uploads\/([0-9a-f]{8})$/, async (_request, [, id]) => { await uploads.remove(id!); return json({ ok: true }); }],
     // Files come as they are, not inside a form, so they never have to fit into memory.
-    ["POST", /^\/api\/uploads\/([0-9a-f]{8})\/tracks$/, async (request, [, id], url) => json(uploadView(await uploads.add(id!, (url.searchParams.get("name") ?? "").slice(0, 200), new Response(request.body))), 201)],
+    ["POST", /^\/api\/uploads\/([0-9a-f]{8})\/tracks$/, async (request, [, id], url) => json(uploadView(await uploads.add(id!, (url.searchParams.get("name") ?? "").slice(0, 200), new Response(request.body), arrival(request))), 201)],
     ["DELETE", /^\/api\/uploads\/([0-9a-f]{8})\/tracks\/([0-9a-f]{8})$/, async (_request, [, id, track]) => json(uploadView(await uploads.drop(id!, track!)))],
     ["POST", /^\/api\/uploads\/([0-9a-f]{8})\/cover$/, async (request, [, id]) => {
-      const upload = await uploads.image(id!, new Response(request.body)), item = shelfItem(id!);
+      const upload = await uploads.image(id!, new Response(request.body), arrival(request)), item = shelfItem(id!);
       if (item) store.saveItem({ ...item, cover: uploadCover(upload) });
       return json(uploadView(upload));
     }],
@@ -427,8 +477,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       // Only what the page showed is cleared.
       need(chip.source === source && chip.tonie_model === model, "changed", 409);
       if (kind === "empty") return json({ undo: null });
-      await putOn(ruid!, box, { source: "", tonie_model: "", live: false, nocloud: true, hide: false, claimed: false });
-      return json({ undo: store.record({ ruid: ruid!, box, before: chip, after: { id: "", source: "", model: "" } }) });
+      return json({ undo: await putOn(ruid!, box, { source: "", tonie_model: "", live: false, nocloud: true, hide: false, claimed: false }, { before: chip, after: { id: "", source: "", model: "" } }) });
     }],
     ["POST", /^\/api\/chips\/([0-9a-f]{16})\/restore$/, async (request, [, ruid]) => {
       const { undo } = await body(request), old = Number.isInteger(undo) ? store.recorded(undo, ruid!) : null;
@@ -437,6 +486,8 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       // Whatever was put on it since then stays.
       const now = await cloud.chip(ruid!, old.box);
       need(["empty", "used"].includes(classify(now)) && now.source === old.after.source && now.tonie_model === old.after.model, "changed", 409);
+      // Endless content from a time when it was allowed does not come back while it is switched off.
+      need(liveChips || !isLive(old.before), "live-off", 409);
       await putOn(ruid!, old.box, store.current(old.before));
       store.markUndone(undo);
       return json({ ok: true });
@@ -451,14 +502,15 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       need(chip.source === source && (model === undefined || chip.tonie_model === model), "changed", 409);
       const item = store.items().find((entry) => entry.source && (keep === "sound" ? entry.source === chip.source : entry.model === chip.tonie_model));
       need(item, "not-found", 404);
-      await putOn(ruid!, box, { source: item.source, tonie_model: item.model, live: false, nocloud: true, hide: false, claimed: true });
-      return json({ undo: store.record({ ruid: ruid!, box, before: chip, after: targetOf(item) }) });
+      need(liveChips || !item.live, "live-off", 409);
+      return json({ undo: await putOn(ruid!, box, { source: item.source, tonie_model: item.model, live: !!item.live, nocloud: true, hide: false, claimed: true }, { before: chip, after: targetOf(item) }) });
     }],
 
     ["GET", /^\/api\/picture$/, async (_request, _match, url) => {
       const path = url.searchParams.get("path") ?? "";
-      need(/^\/library\/[\w./ -]+\.(jpe?g|png|webp)$/i.test(path) && !path.includes(".."), "not-found", 404);
-      const response = await cloud.request(encodeURI(path)), type = response.headers.get("content-type") ?? "";
+      // Folders and files are named by people, in any language. Only the way out of the library stays closed.
+      need(/^\/library\/[^\\\u0000-\u001f]+\.(jpe?g|png|webp)$/i.test(path) && !path.split("/").includes(".."), "not-found", 404);
+      const response = await cloud.request(path.split("/").map(encodeURIComponent).join("/")), type = response.headers.get("content-type") ?? "";
       need(/^image\/(jpeg|png|webp)/.test(type), "not-found", 404);
       return new Response(response.body, { headers: { "Content-Type": type, "Cache-Control": "private, max-age=86400" } });
     }],
@@ -497,7 +549,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       }
       mappingSeen = Date.now();
       await endMapping();
-      mapping = await Mapping.start(cloud, store, box, list, ruid);
+      mapping = await Mapping.start(cloud, store, box, list, ruid, liveChips);
       return json(mapping.view(), 201);
     }],
     ["POST", /^\/api\/mapping\/(confirm|next|skip|undo|look)$/, async (request, [, action]) => {
@@ -529,7 +581,7 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
 
   function channelFrom(input: any): Channel {
     need(NOTIFY_KINDS.includes(input.kind) && typeof input.url === "string", "bad-request");
-    const kind = input.kind as Channel["kind"], url = input.url.trim().replace(/\/+$/, ""), saved = store.settings();
+    const kind = input.kind as Channel["kind"], saved = store.settings(), typed = input.url.trim().replace(/\/+$/, ""), url = saved.notifyKind === kind && saved.notifyUrl && typed === veiled(saved.notifyUrl) ? saved.notifyUrl : typed;
     need(httpUrl(url) && (kind !== "ntfy" || new URL(url).pathname.length > 1), kind === "ntfy" && httpUrl(url) ? "notify-topic" : "bad-url");
     // A stored key must never be sent to a new address.
     const same = saved.notifyKind === kind && saved.notifyUrl === url, token = typeof input.token === "string" ? input.token.trim() : "";
@@ -559,23 +611,36 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     try { return await play(item, request); }
     catch (error) { return new Response("Not available", { status: error instanceof LiveError && error.code === "too-many-listeners" ? 503 : 502 }); }
   }
-  let failures = 0, lockedUntil = 0;
+  const attempts = new Attempts();
+  /** Without a password the name in the address is the only thing that tells the household from a website elsewhere. With one, the session does that: its cookie belongs to the real name alone. */
+  const strangeHost = (request: Request) => store.settings().passwordHash ? null : [request.headers.get("host") ?? new URL(request.url).host, request.headers.get("x-forwarded-host")].filter((name): name is string => !!name).map(hostName).find((name) => !hostAllowed(name, allowedHosts)) ?? null;
+  /** A line for the log when another service did not play along, so that `docker logs` shows what the page could only hint at. The same line at most once a minute. */
+  const noted = new Map<string, number>();
+  const note = (request: Request, url: URL, error: Error) => {
+    const line = `${request.method} ${url.pathname}: ${error.message}`;
+    if (Date.now() - (noted.get(line) ?? 0) < 60_000) return;
+    if (noted.size > 200) noted.clear();
+    noted.set(line, Date.now());
+    console.error(line);
+  };
 
-  async function fetchHandler(request: Request): Promise<Response> {
+  async function fetchHandler(request: Request, server?: { requestIP(request: Request): { address: string } | null }): Promise<Response> {
     const url = new URL(request.url);
     const token = ["GET", "HEAD"].includes(request.method) && url.pathname.match(/^\/live\/([0-9a-f]{32})\.mp3$/)?.[1];
     if (token) return openLive(request, token);
+    // Boxes and the health check of the container come by whatever name they were given.
+    const strange = url.pathname === "/api/health" ? null : strangeHost(request);
+    if (strange !== null) return unknownHost(strange, url.pathname.startsWith("/api/"), request.headers.get("accept-language"));
     if (!url.pathname.startsWith("/api/")) return (await assets(url.pathname)) ?? new Response("Not found", { status: 404 });
     try {
       if (!["GET", "HEAD"].includes(request.method)) need(request.headers.get("x-teddygator") === "1", "missing-header", 403);
       if (url.pathname === "/api/login" && request.method === "POST") {
-        const { password } = await body(request), hash = store.settings().passwordHash;
-        need(Date.now() > lockedUntil, "locked", 429);
-        // Counted before the slow comparison, so many attempts at once do not slip through.
-        if (++failures >= 5) { failures = 0; lockedUntil = Date.now() + 60_000; }
+        const address = server?.requestIP(request)?.address ?? "", forwarded = request.headers.get("x-forwarded-for");
+        // Whoever has to wait is told so before anything is read.
+        need(attempts.begin(address, forwarded), "locked", 429);
+        const { password } = await body(request, 4096), hash = store.settings().passwordHash;
         if (!hash || typeof password !== "string" || !(await Bun.password.verify(password, hash))) throw new HttpError(401, "wrong-password");
-        lockedUntil = 0;
-        failures = 0;
+        attempts.passed(address, forwarded);
         return json({ ok: true }, 200, { "Set-Cookie": session() });
       }
       if (url.pathname !== "/api/health" && !signedIn(request)) throw new HttpError(401, "login");
@@ -586,11 +651,11 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
       throw new HttpError(404, "not-found");
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.code }, error.status);
-      if (error instanceof TeddyCloudError) return json({ error: `teddycloud-${error.code}` }, 502);
-      if (error instanceof SourceError) return json({ error: error.code }, 502);
+      if (error instanceof TeddyCloudError) { note(request, url, error); return json({ error: `teddycloud-${error.code}` }, 502); }
+      if (error instanceof SourceError) { note(request, url, error); return json({ error: error.shown }, 502); }
       if (error instanceof MappingError) return json({ error: error.code }, 409);
       if (error instanceof NotifyError) return json({ error: error.code }, 502);
-      if (error instanceof UploadError) return json({ error: error.code }, error.code === "gone" ? 404 : error.code === "too-big" ? 413 : 409);
+      if (error instanceof UploadError) return json({ error: error.code }, error.code === "gone" ? 404 : error.code === "too-big" ? 413 : error.code === "broken" ? 400 : 409);
       if (error instanceof LiveError) return json({ error: error.code }, 409);
       if (error instanceof PrepareError) return json({ error: error.code }, 409);
       console.error(error);
@@ -602,8 +667,10 @@ export function createApp({ store, workDir, uploadDir = `${workDir}-uploads`, co
     const ask = async (source: { configured: boolean }, list: () => Promise<string[]>) => (source.configured ? list().catch(() => []) : []);
     const shelf = store.items().map(coverOf).filter((id) => id && !isOwn(id));
     const [stories, albums] = await Promise.all([ask(books, async () => (await books.books()).map((book) => book.id)), ask(music, music.pictures)]);
-    await covers.tidy([...shelf, ...stories, ...albums]);
-    return covers.warm([...shelf, ...stories, ...albums]);
+    // A large collection would otherwise fill the disk with pictures nobody has looked at. Albums come with the latest first, and everything else is fetched when somebody opens it.
+    const ahead = [...shelf, ...stories.slice(0, coversAhead), ...albums.slice(0, coversAhead)];
+    await covers.tidy(ahead);
+    return covers.warm(ahead);
   };
   return { fetch: fetchHandler, library, covers, warmCovers, notices, broadcaster, uploads, store, cloud };
 }

@@ -147,6 +147,8 @@ describe("own recordings", () => {
       const sent = await fetch(`${base}/${id}/tracks?name=gross.wav`, { method: "POST", headers, body: Bun.file(file("gross.wav")) });
       expect(sent.status).toBe(201);
       expect(app.uploads.need(id).tracks[0]).toMatchObject({ size: Bun.file(file("gross.wav")).size, seconds: 400 });
+      // A connection that is cut does not always say so. Then silence ends the waiting, here after half a second.
+      app.uploads.idleMs = 500;
       const breaks = new AbortController();
       const lost = fetch(`${base}/${id}/tracks?name=halb.wav`, { method: "POST", headers, signal: breaks.signal, body: new ReadableStream({ async pull(out) { out.enqueue(new Uint8Array(65536)); await Bun.sleep(20); } }) }).catch(() => null);
       await Bun.sleep(200); breaks.abort(); await lost;
@@ -156,4 +158,67 @@ describe("own recordings", () => {
       expect(app.uploads.need(id).tracks).toHaveLength(1);
     } finally { await server.stop(true); }
   }, 20_000);
+  /** Sends a piece of sound and then says nothing more, like a phone that has lost its Wi-Fi. */
+  const stalls = () => new Response(new ReadableStream({ start(out) { out.enqueue(new Uint8Array(65536)); } }));
+  test("a file that stops arriving is given up, whether the connection reports it or not, and nothing of it stays", async () => {
+    const id = await start(true), gone = new AbortController();
+    const reported = app.uploads.add(id, "weg.wav", stalls(), { stop: gone.signal }).catch((error) => error.code);
+    await Bun.sleep(50); gone.abort();
+    expect(await reported).toBe("broken");
+    app.uploads.idleMs = 200;
+    expect(await app.uploads.add(id, "still.wav", stalls()).catch((error) => error.code)).toBe("broken");
+    expect(await inside(id)).toEqual([]);
+    expect(app.uploads.need(id).tracks).toEqual([]);
+  }, 5_000);
+  test("a file that ends before its announced length is not taken for the whole one", async () => {
+    const id = await start(true), whole = await Bun.file(file("song.mp3")).bytes(), half = whole.slice(0, whole.length >> 1);
+    expect(await app.uploads.add(id, "song.mp3", new Response(half), { length: whole.length }).catch((error) => error.code)).toBe("broken");
+    expect((await app.uploads.add(id, "song.mp3", new Response(whole), { length: whole.length })).tracks).toHaveLength(1);
+    expect((await inside(id)).filter((name) => name.endsWith(".mp3"))).toHaveLength(1);
+  });
+  test("a file that claims to be longer than allowed is refused before it is decoded, and a long one never fills the memory", async () => {
+    await ffmpeg("-f", "lavfi", "-i", "sine=300:d=400", "-ac", "1", "-ar", "8000", file("lang.wav"));
+    const began = Date.now();
+    expect(await inspect(file("lang.wav"), 60).catch((error) => error.code)).toBe("too-long");
+    expect(Date.now() - began).toBeLessThan(2_000);
+    const facts = await inspect(file("lang.wav"));
+    expect([Math.round(facts.seconds), facts.peaks.length, Math.min(...facts.peaks) > 90]).toEqual([400, 200, true]);
+  }, 20_000);
+  test("a track of less than a second does not block changes to the others", async () => {
+    await ffmpeg("-f", "lavfi", "-i", "sine=500:d=0.7", file("kurz.wav"));
+    const id = await start(false, "song.mp3", "kurz.wav"), [song, short] = app.uploads.need(id).tracks;
+    expect(short!.seconds).toBeLessThan(1);
+    const answer = await call("PATCH", `/uploads/${id}`, { title: "Neu", tracks: [{ id: short!.id, start: 0, end: null }, { id: song!.id, start: 0, end: null, title: "Lied" }] });
+    expect([answer.status, answer.body.title, answer.body.tracks.map((track: any) => track.title)]).toEqual([200, "Neu", ["kurz", "Lied"]]);
+    expect((await call("PATCH", `/uploads/${id}`, { tracks: [{ id: song!.id, start: 4.5 }] })).body.error).toBe("bad-range");
+  });
+  test("a picture inside a second file is not left lying around when the upload already has a cover", async () => {
+    const id = await start(false, "song.mp3"), pictures = async () => (await inside(id)).filter((name) => name.endsWith(".jpg"));
+    const first = await pictures();
+    expect(first).toHaveLength(1);
+    expect((await send(id, "song.mp3")).status).toBe(201);
+    expect(await pictures()).toEqual(first);
+  });
+  test("a file that is refused after its picture was taken out leaves neither behind", async () => {
+    const id = await start(false), uploads = app.uploads as unknown as { change: (...args: unknown[]) => unknown }, change = uploads.change;
+    // The upload fills up or goes away while the file is still being looked at.
+    uploads.change = () => { throw new Error("too late"); };
+    try { expect(await app.uploads.add(id, "song.mp3", new Response(Bun.file(file("song.mp3")))).catch((error) => error.message)).toBe("too late"); } finally { uploads.change = change; }
+    expect(await inside(id)).toEqual([]);
+  });
+  test("polishing that fails halfway leaves no file behind that nobody uses any more", async () => {
+    await ffmpeg("-f", "lavfi", "-i", "anullsrc=r=44100:d=3", file("stumm.wav"));
+    const id = await start(false, "song.mp3", "stumm.wav"), [song] = app.uploads.need(id).tracks;
+    await call("PATCH", `/uploads/${id}`, { tracks: [{ id: song!.id, start: 1 }] });
+    await finish(id);
+    const first = app.uploads.need(id).tracks[0]!.made!.file;
+    expect(await inside(id)).toContain(first!);
+    // The song is made again, then the silent file cannot be levelled.
+    await call("PATCH", `/uploads/${id}`, { preset: "level" });
+    await finish(id);
+    const now = app.uploads.need(id), kept = (await inside(id)).filter((name) => name.endsWith(".flac"));
+    expect(now.state).toBe("failed");
+    expect(kept).toEqual([now.tracks[0]!.made!.file!]);
+    expect(kept).not.toContain(first!);
+  }, 30_000);
 });

@@ -100,7 +100,17 @@ export class TeddyCloud {
       throw new TeddyCloudError("rejected", "TeddyCloud did not keep the new chip content");
   }
 
-  tags = async (box: string) => (await this.json<{ tags?: Tag[] }>(`/api/getTagIndex?overlay=${box}`, SLOW)).tags ?? [];
+  /** An answer without the list is no empty household: files are removed by what this says, so it has to be a real list. */
+  tags = async (box: string) => {
+    const { tags } = await this.json<{ tags?: Tag[] }>(`/api/getTagIndex?overlay=${box}`, SLOW);
+    if (!Array.isArray(tags)) throw new TeddyCloudError("malformed", "The list of chips is missing");
+    return tags;
+  };
+  /** A sound file can lie right next to a chip's entry, without the entry naming it. Such a chip looks blank and still plays something. */
+  async holdsSound(ruid: string, box: string): Promise<boolean> {
+    const tag = (await this.tags(box)).find((entry) => entry.ruid?.toLowerCase() === ruid);
+    return !!tag && (!!tag.exists || !!tag.valid);
+  }
   customTonies = () => this.json<CustomTonie[]>("/api/toniesCustomJson");
 
   async files(path: string): Promise<LibraryFile[]> {
@@ -138,17 +148,22 @@ export class TeddyCloud {
     const body = new URLSearchParams();
     for (const source of sources) body.append("source", source);
     body.append("target", target);
-    await this.request(`/api/fileEncode?${LIBRARY}`, { method: "POST", body, timeout: false, signal: stop } as RequestInit, 60 * 60_000); // long stories on small machines
+    try { await this.request(`/api/fileEncode?${LIBRARY}`, { method: "POST", body, timeout: false, signal: stop } as RequestInit, 60 * 60_000); } // long stories on small machines
+    finally { this.filesChanged?.(); }
   }
 
-  deleteFile = async (path: string) => void (await this.request(`/api/fileDelete?${LIBRARY}`, { method: "POST", body: path }));
+  /** Called whenever we have added or removed a finished file ourselves, so lists of them are read anew. */
+  filesChanged?: () => void;
+  deleteFile = async (path: string) => { try { await this.request(`/api/fileDelete?${LIBRARY}`, { method: "POST", body: path }); } finally { this.filesChanged?.(); } };
   deleteDir = async (path: string) => void (await this.request(`/api/dirDelete?${LIBRARY}`, { method: "POST", body: path }));
 
   /** Real playing time, read from the last Ogg page of the finished file (Opus always counts in 48 kHz). */
-  async playingSeconds(path: string): Promise<number> {
+  async playingSeconds(path: string, size?: number): Promise<number> {
     const url = `/content/${escapePath(path)}?ogg=true&${LIBRARY}`;
-    const bytes = new Uint8Array(await (await this.request(url, {}, 120_000)).arrayBuffer());
-    return oggSeconds(bytes);
+    // Only the end is needed. Whoever knows the size asks for just that, and a server that sends everything anyway is read without keeping it.
+    const end = size && size > TAIL ? await this.request(url, { headers: { Range: `bytes=${size - TAIL}-` } }, 120_000).catch(() => null) : null;
+    if (end) try { return oggSeconds(await lastBytes(end, TAIL)); } catch { /* an answer to the part that is of no use: the whole file tells it for sure */ }
+    return oggSeconds(await lastBytes(await this.request(url, {}, 120_000), TAIL));
   }
 
   /** The finished file as plain Ogg. */
@@ -158,6 +173,21 @@ export class TeddyCloud {
   async upsertTonie(entry: CustomTonie): Promise<void> {
     await this.request("/api/toniesCustomJsonUpsert", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(entry) });
   }
+}
+
+/** An Ogg page is 65 KB at most, so the last one always starts inside this. */
+const TAIL = 256 * 1024;
+/** The end of an answer, however long it is, without holding more than that in memory. */
+async function lastBytes(response: Response, length: number): Promise<Uint8Array> {
+  let kept: Uint8Array[] = [], size = 0;
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    kept.push(chunk); size += chunk.byteLength;
+    while (kept.length > 1 && size - kept[0]!.byteLength >= length) size -= kept.shift()!.byteLength;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of kept) { all.set(chunk, at); at += chunk.byteLength; }
+  return all.subarray(Math.max(0, size - length));
 }
 
 export function oggSeconds(bytes: Uint8Array): number {

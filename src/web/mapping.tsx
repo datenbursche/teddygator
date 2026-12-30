@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { MappingView } from "../server/mapping.ts";
 import { api, type Chip } from "./api.ts";
+import { nameTheSetting } from "./hints.ts";
 import { minutes, t } from "./i18n.ts";
 import type { PageProps } from "./pages.tsx";
 import { Button, chipPicture, Cover, Gator, go, Icon, itemCover, itemName, labelsOf, Reload, Say } from "./ui.tsx";
@@ -10,10 +11,10 @@ import { Button, chipPicture, Cover, Gator, go, Icon, itemCover, itemName, label
 interface Story { id: string; name: string; seconds: number; cover: (width?: number) => string | null }
 /** One stage for every moment of filling chips. It asks the server once per second which chip lies on the box. */
 export function MappingPage({ state, run, refresh }: PageProps) {
-  const [view, setView] = useState<MappingView | null | undefined>(undefined), [old, setOld] = useState<Chip | null>(null), [busy, setBusy] = useState(false);
+  const [view, setView] = useState<MappingView | null | undefined>(undefined), [old, setOld] = useState<Chip | null>(null), [busy, setBusy] = useState(false), unsure = useRef(0);
   useEffect(() => {
     let live = true, looks = 0, timer: ReturnType<typeof setTimeout>;
-    const look = async () => { try { const next = await api<MappingView | null>("/mapping"); if (live) { setView(next); if (++looks % 5 === 0) void refresh(); } } catch { /* the page keeps asking, the header shows the connection */ } if (live) timer = setTimeout(look, 1000); };
+    const look = async () => { try { const next = await api<MappingView | null>("/mapping"); if (live) { if (next?.phase === "unknown") unsure.current++; setView(next); if (++looks % 5 === 0) void refresh(); } } catch { /* the page keeps asking, the header shows the connection */ } if (live) timer = setTimeout(look, 1000); };
     void look();
     return () => { live = false; clearTimeout(timer); };
   }, []);
@@ -37,7 +38,7 @@ export function MappingPage({ state, run, refresh }: PageProps) {
     resting: [t("map.resting"), t("map.restingText"), "no", <><Card story={item} /><p>{t("map.restingHint")}</p><Button kind="dark" disabled={busy} onClick={() => act("confirm", { ruid: view.ruid })}>{t("map.take")}</Button>{another}</>],
     used: [t("map.used"), t("map.usedText"), "no", <><b class="display">{t("map.out")}</b><div class="card"><Cover src={old ? chipPicture(old.picture) : null} name={old?.series || "?"} /><span class="grow"><b>{old ? [old.series, old.episode].filter(Boolean).join(" ") || old.model || t("map.unknown") : view.current?.model || t("map.unknown")}</b></span></div><b class="display">{t("map.in")}</b><Card story={item} /><Button kind="cream" disabled={busy} onClick={() => act("next")}>{t("map.other")}</Button><Button kind="red" disabled={busy} onClick={() => act("confirm", { ruid: view.ruid })}>{t("map.overwrite")}</Button></>],
     original: [t("map.original"), t("map.originalText"), "no", <><p>{t("map.originalHint")}</p><Card story={item} /><Button kind="dark" disabled={busy} onClick={() => act("next")}>{t("map.other")}</Button><Button kind="edge" onClick={leave}>{t("cancel")}</Button></>],
-    unknown: [t("map.unsure"), t("map.unsureText"), "wait", <><Card story={item} /><p>{t("map.unsureHint")}</p>{another}<Button kind="edge" onClick={leave}>{t("cancel")}</Button></>],
+    unknown: [t("map.unsure"), t("map.unsureText"), "wait", <><Card story={item} /><p>{t("map.unsureHint")}</p>{nameTheSetting(unsure.current) && <p>{t("map.unsureSetting")}</p>}{another}<Button kind="edge" onClick={leave}>{t("cancel")}</Button></>],
     written: [t("map.written"), t(view.reload ? "reload.now" : "map.writtenText"), "joy", <>{progress}<Card story={item} />{fresh}<Button kind="dark" disabled={busy} onClick={() => act("next")}>{next ? t("map.next", { name: next.name }) : t("map.toShelf")}</Button><Button kind="edge" icon="undo" disabled={busy} onClick={() => act("undo")}>{t("map.undo")}</Button></>],
     failed: [t("map.failed"), t("map.failedText"), "no", <><Card story={item} /><p>{t("map.failedHint")}</p><Button kind="dark" disabled={busy} onClick={() => act("next")}>{t("retry")}</Button><Button kind="edge" onClick={leave}>{t("later")}</Button></>],
     finished: [t(view.done.length ? "map.finished" : "map.finishedNone"), t(!view.done.length ? "map.finishedSkip" : view.reload ? "reload.now" : "map.finishedText"), "joy", <>{!!view.done.length && <div class="card" style="display:grid;gap:10px">{view.done.map((id) => { const story = known(id); return story && <span class="row" key={id}><span style="flex:none"><Cover src={story.cover()} name={story.name} /></span><b class="grow">{story.name}</b><span style="color:#a6c978"><Icon name="ok" /></span></span>; })}</div>}

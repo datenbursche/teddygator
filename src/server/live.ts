@@ -4,7 +4,9 @@ import { join } from "node:path";
 import type { SeriesRule } from "./audiobookshelf.ts";
 import { ask, save, SourceError, type Sources } from "./sources.ts";
 import { groupStories } from "./stories.ts";
+import { SOUND_ONLY } from "./library.ts";
 import type { Item, Store } from "./store.ts";
+import { VERSION } from "./version.ts";
 
 /** `token` is the only thing that protects the address, because a box cannot sign in. */
 export type Live = { token: string } & ({ kind: "station"; url: string } | { kind: "music"; id: string; shuffle: boolean } | { kind: "stories"; rule: SeriesRule });
@@ -12,11 +14,25 @@ export interface Station { id: string; name: string; url: string; country: strin
 
 export class LiveError extends Error { constructor(public code: "no-stream" | "live-off" | "too-many-listeners" | "live-empty", detail = "") { super(detail || code); } }
 
-const AGENT = { "User-Agent": "radio-client/1.0" };
+/** The directory of stations is run by volunteers and asks every program to say its name. */
+const AGENT = { "User-Agent": `TeddyGator/${VERSION}` };
+const DIRECTORY = "https://all.api.radio-browser.info/json/servers", FALLBACK = "de1.api.radio-browser.info";
+/** Only names of the directory itself are taken from its list. */
+export const directoryServers = (list: unknown): string[] => [...new Set((Array.isArray(list) ? list : []).map((entry) => String(entry?.name ?? "").toLowerCase()).filter((name) => /^[a-z0-9-]+\.api\.radio-browser\.info$/.test(name)))];
+let servers: { until: number; names: string[] } | null = null;
+/** The directory has several servers and asks to spread the questions among them, so its own list is read and one is picked by chance. */
+async function directory(): Promise<string> {
+  if (!servers || Date.now() > servers.until) {
+    const names = directoryServers(await ask("radio", DIRECTORY, { headers: AGENT }, 8_000).then((response) => response.json(), () => null).catch(() => null));
+    servers = names.length ? { until: Date.now() + 6 * 3_600_000, names } : { until: Date.now() + 5 * 60_000, names: [FALLBACK] };
+  }
+  return `https://${servers.names[Math.floor(Math.random() * servers.names.length)]}`;
+}
 const isHttp = (value: unknown): value is string => { try { return /^https?:$/.test(new URL(String(value)).protocol); } catch { return false; } };
 
 /** Children's stations, or whatever fits the search. The list is a public one that everybody can add to, so nothing in it is taken for granted. */
-export async function stations(query: string, api = "https://de1.api.radio-browser.info"): Promise<Station[]> {
+export async function stations(query: string, api?: string): Promise<Station[]> {
+  api ??= await directory();
   const values = new URLSearchParams({ hidebroken: "true", order: "votes", reverse: "true", limit: "80", ...(query ? { name: query } : { tag: "kinder" }) });
   const list = (await (await ask("radio", `${api}/json/stations/search?${values}`, { headers: AGENT })).json().catch(() => null)) as any[] | null;
   if (!Array.isArray(list)) throw new SourceError("radio", "The list of stations sent something unexpected");
@@ -139,7 +155,7 @@ export class Broadcaster {
           if (source && source !== next) await rm(source.path, { force: true });
           source = next;
           if (stop.aborted) return;
-          const run = Bun.spawn(["ffmpeg", "-v", "error", "-nostdin", ...(file.start === undefined ? [] : ["-ss", String(file.start), "-t", String(file.seconds)]), "-i", source.path, "-map", "0:a:0", "-map_metadata", "-1", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "pipe:1"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+          const run = Bun.spawn(["ffmpeg", "-v", "error", "-nostdin", ...SOUND_ONLY, ...(file.start === undefined ? [] : ["-ss", String(file.start), "-t", String(file.seconds)]), "-i", source.path, "-map", "0:a:0", "-map_metadata", "-1", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "pipe:1"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
           const kill = () => run.kill();
           stop.addEventListener("abort", kill, { once: true });
           try {

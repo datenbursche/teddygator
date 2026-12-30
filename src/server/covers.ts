@@ -10,6 +10,9 @@ export interface Picture { type: string; data: Uint8Array<ArrayBuffer> }
 const FRESH = 10 * 60_000, FORGET = 60 * 86_400_000, AT_ONCE = 6, WARM_AT_ONCE = 2;
 /** All small pictures share one size, so that a list and a tile need only one copy. */
 const SMALL = 300;
+/** Larger ones come in few sizes, so a picture is not kept once for every width of a screen. */
+const SIZES = [SMALL, 600, 1000];
+const sizeFor = (wanted: number) => SIZES.find((size) => size >= wanted) ?? SIZES.at(-1)!;
 const NONE = new Uint8Array(0);
 
 export class Covers {
@@ -26,7 +29,7 @@ export class Covers {
 
   /** What is known comes at once, even if it is old. Then the source is asked in the background. Null: there is no picture. */
   async get(id: string, wanted: number): Promise<Picture | null> {
-    const width = Math.max(SMALL, wanted), path = this.path(id, width), known = await this.read(path);
+    const width = sizeFor(wanted), path = this.path(id, width), known = await this.read(path);
     if (!known) return this.load(id, width, path);
     if (Date.now() - known.at > this.fresh) this.load(id, width, path).catch(() => { /* the older picture stays */ });
     return known.picture;
@@ -109,5 +112,5 @@ export class Covers {
   }
   stop(): void { this.stopped = true; }
   /** Only for tests: lets a picture look older than it is. */
-  async age(id: string, wanted: number, ms: number): Promise<void> { const at = new Date(Date.now() - ms); await utimes(this.path(id, Math.max(SMALL, wanted)), at, at); }
+  async age(id: string, wanted: number, ms: number): Promise<void> { const at = new Date(Date.now() - ms); await utimes(this.path(id, sizeFor(wanted)), at, at); }
 }

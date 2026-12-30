@@ -20,7 +20,7 @@ beforeEach(async () => {
   cloud = fakeCloud(); cloud.state.secondsOf = (data) => (data.length < 8 ? 0 : new DataView(data.buffer).getFloat64(0));
   ard = fakeArd([{ id: "77", title: "Mond", cover: "x", episodes: [{ id: "1", title: "Nacht 1", seconds: 100, at: Date.now() - 24 * HOUR }] }]);
   dir = await mkdtemp(join(tmpdir(), "teddygator-"));
-  const store = new Store(join(dir, "db.sqlite")); store.saveSettings({ teddycloudUrl: cloud.url, box: BOX });
+  const store = new Store(join(dir, "db.sqlite")); store.saveSettings({ teddycloudUrl: cloud.url, box: BOX, ardOn: true });
   app = createApp({ store, workDir: join(dir, "work"), ardApi: ard.url, measure: async (path) => new DataView(await Bun.file(path).arrayBuffer()).getFloat64(0), assets: () => null });
   await call("POST", "/api/series", { name: "Mond", rule: { kind: "programme", value: "77" }, perChip: 1, take: "newest" }); await app.library.work();
 });
@@ -39,7 +39,7 @@ test("one message after a day, none before, none twice, none when it is over, an
   expect(await app.notices.check()).toBe(true);
   const item = app.store.items()[0]!;
   expect(got).toMatchObject([{ body: { event: "update-failing", title: "“Mond” gets nothing new", url: `http://tg.test/#/item/${item.id}` } }]);
-  expect(got[0]!.body.message).toContain("ARD Audiothek");
+  expect(got[0]!.body.message).toContain("ARD Sounds");
   older(20); await app.library.watch(); expect(await app.notices.check()).toBe(false); // another failed try is the same trouble
   ard.state.down = false; older(0); await app.library.watch(); await app.library.work();
   expect(series().trouble).toBeUndefined(); expect(await app.notices.check()).toBe(false);

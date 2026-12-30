@@ -12,9 +12,11 @@ At some point I thought: the crafting should be the most work. Not the convertin
 
 ## What it is
 
-A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from the ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and you do not have to sign up anywhere.
+A friendly helper for people who run their own [TeddyCloud](https://github.com/toniebox-reverse-engineering/teddycloud). It takes audiobooks from your [Audiobookshelf](https://www.audiobookshelf.org), music from your [Navidrome](https://www.navidrome.org) and programmes from ARD Sounds, the former ARD Audiothek (German public radio), prepares them, puts them on chips and prints the labels. Everything runs at home, and you do not have to sign up anywhere.
 
-TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or tonies, the maker of the Toniebox.
+TeddyGator is an independent project. It is not connected to TeddyCloud, Audiobookshelf, Navidrome, the ARD or tonies, the maker of the Toniebox. Toniebox and Tonies are trademarks of their maker.
+
+ARD Sounds is off until you switch it on in the settings. Its programmes belong to the broadcasters and their authors, so use them only at home and do not pass them on.
 
 | | |
 |---|---|
@@ -72,6 +74,8 @@ For music there is the **mixtape**: single songs from different albums, in your 
 
 ## Try it without a box
 
+You need [Bun](https://bun.sh) 1.3 and ffmpeg for this.
+
 ```bash
 bun install
 bun run demo
@@ -83,10 +87,10 @@ Open `http://<your computer>:8099`. All stories are invented. To place a chip in
 
 ```bash
 docker run -d --name teddygator --restart unless-stopped -e TZ=Europe/Berlin \
-  -p 8099:8099 -v teddygator-data:/data ghcr.io/datenbursche/teddygator:0.16
+  -p 8099:8099 -v teddygator-data:/data ghcr.io/datenbursche/teddygator:0.17
 ```
 
-Then open `http://<server>:8099`. Everything else is in [docs/DEPLOY.md](docs/DEPLOY.md).
+Then open `http://<server>:8099` and enter the address of your TeddyCloud. If TeddyCloud runs in Docker on the same machine, do not use `localhost` for it, but the address of the machine in your network. Setting up, proxy, updates, a forgotten password and what to do when something does not work are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## How it is built
 
@@ -94,7 +98,7 @@ Bun and TypeScript, SQLite for its own data, Preact for the pages. One process, 
 
 | Path | Content |
 |---|---|
-| `src/server/teddycloud.ts`, `audiobookshelf.ts` | the two services it talks to |
+| `src/server/teddycloud.ts`, `audiobookshelf.ts`, `navidrome.ts`, `ard.ts` | the services it talks to |
 | `src/server/library.ts` | series, preparing, checking |
 | `src/server/mapping.ts` | rules for filling chips |
 | `src/server/stories.ts` | turns chapters into stories |
@@ -111,8 +115,12 @@ bun test
 bun run typecheck
 ```
 
-`src/web/tokens.css` is generated from `DESIGN.md`. A new language is one more file in `src/web/locales/` and one line in `src/web/i18n.ts`.
+`src/web/tokens.css` holds the colours and sizes from `DESIGN.md`. It is kept in step by hand, so change both together. A new language is one more file in `src/web/locales/` and one line in `src/web/i18n.ts`.
 
 ## Licence
 
-[AGPL-3.0](LICENSE). The fonts Baloo 2 and Hanken Grotesk are under the SIL Open Font License, their licence texts are in `assets/fonts/`.
+Copyright (C) 2026 datenbursche. TeddyGator is free software under the [AGPL-3.0](LICENSE) and comes without any warranty. The source is at <https://github.com/datenbursche/teddygator>, and the help page of every running copy links to it.
+
+The fonts Baloo 2 and Hanken Grotesk are under the SIL Open Font License, their licence texts are in `assets/fonts/`.
+
+The Docker image also contains two programs that TeddyGator starts but that are not part of it: [ffmpeg](https://ffmpeg.org) as packaged by Debian (GPL-2.0-or-later, source in the Debian archive) and `deep-filter` from [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) 0.5.6 by Hendrik Schröter (MIT or Apache-2.0, both texts are in `assets/licenses/`).

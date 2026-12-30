@@ -2,10 +2,52 @@
 
 Newest first. Written for people who use TeddyGator, not for the commit log.
 
-## Unreleased
+## 0.17.0 – 2026-12-30
+
+### Security
+- **A prepared backup file can no longer delete anything:** restoring a backup whose entries carried made-up ids or paths could empty folders next to the data folder, and remove files in TeddyCloud that belong to somebody else. A backup is now checked from top to bottom and refused as a whole if anything in it does not look like TeddyGator wrote it. Backups made with 0.16 restore as before.
+- **A source cannot write files where it wants:** the file ending Audiobookshelf reports became part of a file name unchecked, so a hostile or faked Audiobookshelf could place a file anywhere TeddyGator may write. The ending is now a few letters and digits, or ignored.
+- **Websites elsewhere cannot reach TeddyGator through your browser:** without a password, a page on the internet could let its own name point to TeddyGator in your home network and then do everything you can do. TeddyGator now only answers to addresses (`192.168.1.10`), names of the home network (`nas`, `teddygator.local`, `box.fritz.box`, `.lan`, `.home.arpa` and the like) and names you list. **If you open TeddyGator under an own domain behind a reverse proxy and have no password set, you now see a page that says so.** Either set a password, or set `ALLOWED_HOSTS=your.domain` (or `PUBLIC_URL`). With a password nothing changes. TeddyCloud's way to live content and the health check answer under any name.
+- **The address of a webhook or ntfy topic is no longer shown to everybody in the network:** it is the key to it. The pages show only where it leads.
+- **Signing in:** a device that guesses passwords now locks out only itself for a minute, not everybody. Behind a reverse proxy the sender it passes on is counted. Nothing longer than a short line is read before the password is checked, so nobody can fill the memory that way.
+- Audio from Audiobookshelf, Navidrome and the ARD is read with the same protection as own recordings: a playlist dressed up as an audiobook cannot make ffmpeg open other files or addresses.
+
+### Added
+- **Setting up tells you what is wrong:** a wrong address, a key that is refused, a user who may not download and "something else lives at this address" are now different messages, for TeddyCloud, Audiobookshelf and Navidrome, each with what to do next. Details of Audiobookshelf and Navidrome are tried before they are saved, so a typo no longer shows up later as an empty tab.
+- **Hint for chips that stay unknown:** when a chip is still not recognised after a few seconds, the page names the TeddyCloud setting that is usually behind it ("Dump rUID/auth").
+- **Version on the page:** the settings page and the help page show which version is running, and `/api/health` tells it too. The help page links to the source code and the licence.
+- **Log lines for refused requests:** `docker logs` now shows which service refused what, at most once a minute for each kind.
+- **Instructions:** `docs/DEPLOY.md` now leads through the first visit, addresses with Docker, a complete proxy example, updating, a forgotten password and a table of what to check when something does not work.
 
 ### Changed
 - **README:** says more personally why TeddyGator exists, how your libraries are connected and why own recordings are polished.
+- **ARD Sounds:** the ARD Audiothek has a new name, and the pages use it. New installations start with it switched off, and the settings say what its programmes may be used for. If you used TeddyGator before, it stays as it was.
+- **Trademarks:** the README and the help page say that Toniebox and Tonies are trademarks of their maker.
+- **Covers take less room:** a cover is kept in three sizes instead of one for every screen width, and only the 1000 latest additions of each source are fetched ahead. Everything else is fetched when somebody opens it.
+- **Station directory:** the search for radio stations says who is asking and spreads its questions over the servers of the directory, as its operators ask for.
+- **Built from pinned parts:** the base image and the build steps are fixed to exact versions. The image now carries the licence texts of DeepFilterNet, and the README names the licences of everything in it.
+- **Instructions name the new image:** the commands in `docs/DEPLOY.md` and the README use the tag `0.17`, so copying them gives you this version.
+
+### Fixed
+- **A chip that looks blank but already plays something is asked about first.** TeddyCloud can keep a sound file right in a chip's folder without naming it in the chip's entry. Such a chip was filled without a question. Now it is shown as used and waits for your yes.
+- **Undo survives a lost answer and a restart.** What was on a chip is noted before writing. If TeddyCloud is busy, the answer gets lost and it writes later after all, even while the chip still shows the old story, the round notices that and offers undo instead of forgetting what the chip played. The page of a chip offers undo for the last change as long as the chip still carries it, also the next day or on another device.
+- **Older files of a story that follows a programme are not removed by mistake:** if TeddyCloud lists no chips at all for a moment, nothing is deleted, and an answer without the list counts as an error.
+- Restoring a backup that was made while a story was being prepared no longer removes the finished file of that story later.
+- While non-stop content is switched off for chips, undo, restore and "play what the label says" no longer put it back on a chip.
+- **Episode order follows the number of the series in Audiobookshelf.** "Feuermond" as number 125 of its series was sorted by the alphabet and got no episode number, because only the title was read. The title still counts when the library gives no number.
+- The length check of a finished story reads only the end of the file instead of loading all of it into memory, which could end in a timeout or a killed container with long stories on small machines.
+- With many figures the chip pages and the round that fills chips no longer ask TeddyCloud about every single figure on every look, and the folders are read again only after TeddyGator changed something in them.
+- One chip whose entry in TeddyCloud cannot be read no longer makes the whole chip page fail. It is shown and treated like a bought figure.
+- A sound source that sends a part without telling the whole length is passed on as a part, not as if it were the whole file.
+- **Uploads that break off:** a recording whose connection is lost is given up after 30 seconds of silence and leaves no half file behind. Before, the page could wait for two minutes, and a cut-off file could pass as a whole one.
+- **Very long or broken sound files:** a file of more than 24 hours is refused right away instead of filling the memory, and files are looked at one at a time.
+- **Short tracks:** a track of less than a second no longer blocks changes to title and order of the others.
+- **Leftover files:** polishing that fails halfway, and a picture taken out of a refused file, no longer stay in the data folder.
+- **Pictures with umlauts:** pictures of figures in TeddyCloud folders with umlauts, brackets or other characters are shown.
+- **Language "like the device":** names written for the box ("Folge 3" or "Episode 3") now follow the language you actually see, not always German.
+- **TeddyCloud switched off:** the page appears within a few seconds and says so, instead of staying empty for ten seconds at every load.
+- **Data folder without rights:** TeddyGator says in one sentence which folder it cannot write and which command helps, instead of a stack trace.
+- **Demo:** `/place?chip=empty` places the kind of chip that was asked for from the first call on.
 
 ## 0.16.1 – 2026-12-29
 

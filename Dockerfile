@@ -1,7 +1,8 @@
-FROM oven/bun:1.3.8-slim
-# ffmpeg cuts books that come as one long file into their chapters.
+# Pinned to the exact image (the list for amd64 and arm64), so a moved tag cannot change what is built. For a new Bun version, take the digest from "docker buildx imagetools inspect oven/bun:<version>-slim".
+FROM oven/bun:1.3.8-slim@sha256:68fc2eac7f5dcfc2f69a81d1db02786ab08772eda2e4404eae785c038f8d2e41
+# ffmpeg cuts books that come as one long file into their chapters. It comes from Debian (GPL-2.0-or-later) with its licence under /usr/share/doc/ffmpeg/copyright and runs as a program of its own.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
-# DeepFilterNet (MIT/Apache-2.0) takes the noise out of own recordings. The checksums belong to exactly this version.
+# DeepFilterNet (MIT/Apache-2.0) takes the noise out of own recordings. The checksums belong to exactly this version. Both licence texts come into the image with assets/licenses/.
 ARG TARGETARCH
 RUN set -e; case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
     amd64) name=x86_64-unknown-linux-musl; sum=70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da;; \

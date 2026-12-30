@@ -2,9 +2,9 @@
 version: alpha
 name: "teddygator"
 description: "A picture-book evening: a bear-gator talks to you and puts stories on chips."
-quelle: "own design, approved 2026-12-27; light theme derived from the same colours, approved 2026-12-28"
-geprueft_mit: "impeccable critique, independent critic (non-forked)"
-offen: []
+source: "own design, approved 2026-12-27; light theme derived from the same colours, approved 2026-12-28"
+reviewed_with: "design critique and an independent review"
+open: []
 
 colors:
   primary: "#E5AF60"

@@ -2,11 +2,12 @@
 import { isDue, profileOf, troubleAgain } from "./rhythm.ts";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { matchesRule, type Book, type BookDetail, type SeriesRule } from "./audiobookshelf.ts";
+import { matchesRule, numberOf, type Book, type BookDetail, type SeriesRule } from "./audiobookshelf.ts";
 import { classify } from "./mapping.ts";
 import { isArd, isMusic, save, SourceError, type Sources } from "./sources.ts";
+import { spokenBy, TONIE_LANGUAGE } from "./language.ts";
 import type { Live } from "./live.ts";
-import { episodeNumber, groupEpisodes, groupStories, slugify } from "./stories.ts";
+import { groupEpisodes, groupStories, slugify } from "./stories.ts";
 import type { Item, Part, Series, Store } from "./store.ts";
 import { RUID, TeddyCloudError, type CustomTonie, type TeddyCloud } from "./teddycloud.ts";
 
@@ -21,6 +22,12 @@ export class PrepareError extends Error { constructor(public code: "too-many-cha
 export type Meter = (path: string) => Promise<number>;
 export type Splitter = (input: string, chapters: { start: number; end: number }[], outDir: string) => Promise<string[]>;
 
+/**
+ * What a source delivers may claim to be anything. A playlist dressed up as an audiobook could make ffmpeg open other files or addresses,
+ * so only real sound containers are read, and nothing but the file itself. Wider than the list for own recordings, because music collections hold rarer formats.
+ */
+export const SOUND_ONLY = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mp3,aac,mov,ogg,flac,wav,w64,aiff,asf,matroska,caf,amr,ac3,eac3,dts,wv,ape,mpc,mpc8,tta,tak,dsf,iff,rm"];
+
 const newId = () => crypto.randomUUID().slice(0, 8);
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -29,7 +36,7 @@ export const ffmpegSplit: Splitter = async (input, chapters, outDir) => {
   const names: string[] = [];
   for (const [index, chapter] of chapters.entries()) {
     const name = join(outDir, `cut-${pad(index + 1)}.flac`);
-    const run = Bun.spawn(["ffmpeg", "-v", "error", "-y", "-ss", String(chapter.start), "-t", String(chapter.end - chapter.start), "-i", input, "-vn", "-map", "0:a:0", "-c:a", "flac", name], { stdout: "ignore", stderr: "pipe" });
+    const run = Bun.spawn(["ffmpeg", "-v", "error", "-y", ...SOUND_ONLY, "-ss", String(chapter.start), "-t", String(chapter.end - chapter.start), "-i", input, "-vn", "-map", "0:a:0", "-c:a", "flac", name], { stdout: "ignore", stderr: "pipe" });
     if (await run.exited) throw new PrepareError("split", (await new Response(run.stderr).text()).slice(0, 300));
     names.push(name);
   }
@@ -38,7 +45,7 @@ export const ffmpegSplit: Splitter = async (input, chapters, outDir) => {
 
 /** Decodes the whole file: the length written in its header may be a guess. */
 export const ffmpegMeter: Meter = async (path) => {
-  const run = Bun.spawn(["ffmpeg", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", path, "-map", "0:a:0", "-f", "null", "-"], { stdout: "pipe", stderr: "ignore" });
+  const run = Bun.spawn(["ffmpeg", "-v", "error", "-nostats", "-progress", "pipe:1", ...SOUND_ONLY, "-i", path, "-map", "0:a:0", "-f", "null", "-"], { stdout: "pipe", stderr: "ignore" });
   const seconds = Number((await new Response(run.stdout).text()).match(/out_time_us=(\d+)/g)?.at(-1)?.slice(12)) / 1e6;
   if (await run.exited || !(seconds > 0)) throw new PrepareError("download", "The file cannot be played");
   return seconds;
@@ -99,7 +106,7 @@ export class Library {
   /** The chip shows name and picture in TeddyCloud like every other. The address depends on where TeddyGator is reached. */
   async registerLive(item: Item, source: string): Promise<Item> {
     const model = item.model || `TG live-${slugify(item.title)}-${item.id}`, picture = item.picture ?? (item.cover ? await this.uploadCover(item.cover, `live-${item.id}`) : "");
-    if (!item.model) await this.cloud.upsertTonie({ model, audio_id: [], hash: [], series: item.title, episodes: "", tracks: [], language: "de-de", pic: picture });
+    if (!item.model) await this.cloud.upsertTonie({ model, audio_id: [], hash: [], series: item.title, episodes: "", tracks: [], language: TONIE_LANGUAGE[spokenBy(this.store.settings())], pic: picture });
     const next = { ...this.need(item.id), model, picture, source };
     this.store.saveItem(next);
     return next;
@@ -114,7 +121,7 @@ export class Library {
 
   private create(books: Loaded[], seriesId: string | null, prepare: boolean, state: Item["state"] = prepare ? "queued" : "new", chosen: Part[] = [], more: Partial<Item> = {}): Item {
     const loaded = books.map(({ book, part }) => { const before = chosen.find((entry) => entry.bookId === book.id); return { book, part: before ? keepChoice(part, before) : part }; });
-    const first = loaded[0]!.book, episode = more.title || isMusic(first.id) ? "" : episodeLabel(loaded.map(({ book }) => episodeNumber(book.title)));
+    const first = loaded[0]!.book, episode = more.title || isMusic(first.id) ? "" : episodeLabel(loaded.map(({ book }) => numberOf(book)));
     const series = seriesId ? this.store.series().find((entry) => entry.id === seriesId) : null;
     // Name and picture come from the earliest episode, whichever plays first.
     if (series?.latestFirst && loaded.length > 1) { more = { cover: first.id, ...more }; loaded.reverse(); }
@@ -209,7 +216,9 @@ export class Library {
     if (!item.rolling || !item.source || !item.old?.length) return;
     const old = new Set(item.old.map((entry) => entry.source)), needed = new Set<string>(), late = new Set<string>(), boxes = await this.cloud.boxes();
     if (!boxes.length) return;
+    let chips = 0;
     for (const box of boxes) for (const tag of await this.cloud.tags(box.id)) {
+      chips++;
       if (!old.has(tag.source) || !RUID.test(tag.ruid)) continue;
       try {
         const chip = await this.cloud.chip(tag.ruid, box.id);
@@ -221,7 +230,8 @@ export class Library {
     const left: NonNullable<Item["old"]> = [];
     for (const entry of item.old) {
       const path = entry.source.replace(/^lib:\/\//, "");
-      if (needed.has(entry.source) || Date.now() - entry.since < this.keepOldMs || !path.startsWith(`${DIR}/`)) left.push(entry);
+      // A list without a single chip says nothing about who plays what: the folder of the chips may just be out of reach.
+      if (!chips || needed.has(entry.source) || Date.now() - entry.since < this.keepOldMs || !/^teddygator\/[^/\\]+\.taf$/.test(path) || path.includes("..")) left.push(entry);
       else await this.cloud.deleteFile(path).catch(() => left.push(entry));
     }
     const now = this.store.item(item.id);
@@ -377,6 +387,8 @@ export class Library {
     const chapters = selected(item).reduce((sum, story) => sum + story.chapters.length, 0);
     if (!chapters) throw new PrepareError("nothing-selected");
     if (chapters > MAX_CHAPTERS) throw new PrepareError("too-many-chapters", `${chapters} chapters`);
+    // The id names a folder that is emptied before and after the run. It must never lead out of the work folder.
+    if (!/^[\w-]+$/.test(item.id)) throw new PrepareError("download", "The story has an id that is no name for a folder");
 
     const local = join(this.workDir, item.id), remote = `${DIR}/tmp-${item.id}`;
     const base = `${slugify(item.title)}${item.episode ? `-${slugify(item.episode)}` : ""}-${newId()}`, target = `${DIR}/${base}.taf`;
@@ -409,10 +421,10 @@ export class Library {
       await this.cloud.encode(uploaded.map((name) => `${remote}/${name}`), target, stop);
 
       step("checking");
-      const header = (await this.cloud.files(DIR)).find((file) => file.name === `${base}.taf`)?.tafHeader;
+      const made = (await this.cloud.files(DIR)).find((file) => file.name === `${base}.taf`), header = made?.tafHeader;
       if (!header) throw new PrepareError("chapters-missing", "The finished file is missing");
       if (header.trackSeconds?.length !== files.length) throw new PrepareError("chapters-missing", `${header.trackSeconds?.length ?? "unknown"} of ${files.length} chapters`);
-      const actual = await this.cloud.playingSeconds(target);
+      const actual = await this.cloud.playingSeconds(target, made?.size);
       // Converting rounds every chapter down to whole Opus frames. 15 songs lost 1.3 s that way.
       if (seconds - actual > Math.max(TOLERANCE_SECONDS, files.length * 0.12)) throw new PrepareError("too-short", `${(seconds - actual).toFixed(1)} s missing`);
 
@@ -422,8 +434,8 @@ export class Library {
       const model = (item.rolling && item.model) || `TG ${base}`;
       const picture = (item.rolling && (this.store.item(item.id)?.picture ?? item.picture)) || await this.uploadCover(coverOf(item), base);
       await this.cloud.upsertTonie({
-        model, audio_id: [String(header.audioId)], hash: [header.sha1Hash], series: item.title, episodes: item.episode ? `${this.store.settings().language === "en" ? "Episode" : "Folge"} ${item.episode}` : "",
-        tracks: selected(item).map((story) => story.title), language: "de-de", pic: picture,
+        model, audio_id: [String(header.audioId)], hash: [header.sha1Hash], series: item.title, episodes: item.episode ? `${spokenBy(this.store.settings()) === "en" ? "Episode" : "Folge"} ${item.episode}` : "",
+        tracks: selected(item).map((story) => story.title), language: TONIE_LANGUAGE[spokenBy(this.store.settings())], pic: picture,
       });
       if (item.rolling && item.source) item.old = [...(this.store.item(item.id)?.old ?? []), { source: item.source, since: Date.now() }];
       Object.assign(item, { state: "ready", step: "", error: "", source: `lib://${target}`, model, picture, seconds: actual, ...(item.rolling ? { renewedAt: Date.now(), made: { ...madeOf(item), seconds: actual } } : {}) });
@@ -550,7 +562,7 @@ const contentOf = (item: Item) => JSON.stringify(item.parts.map((part) => [part.
 const madeOf = (item: Item) => ({ key: contentOf(item), seconds: item.seconds, parts: item.parts, latestFirst: item.parts.length > 1 && (item.parts[0]!.at ?? 0) > (item.parts.at(-1)!.at ?? 0) });
 const outline = (part: Part) => JSON.stringify(part.stories.map((story) => [story.title, Math.round(story.seconds), story.chapters]));
 const keepChoice = (part: Part, before: Part): Part => ({ ...part, stories: part.stories.map((story) => ({ ...story, on: before.stories.find((entry) => entry.title === story.title)?.on ?? true })) });
-const errorCode = (error: unknown) => (error instanceof PrepareError ? error.code : error instanceof TeddyCloudError ? `teddycloud-${error.code}` : error instanceof SourceError ? error.code : "unknown");
+const errorCode = (error: unknown) => (error instanceof PrepareError ? error.code : error instanceof TeddyCloudError ? `teddycloud-${error.code}` : error instanceof SourceError ? error.shown : "unknown");
 
 /** The picture of a group is that of its first part. */
 export const coverOf = (item: Pick<Item, "cover" | "parts">) => item.cover ?? item.parts[0]?.bookId ?? "";

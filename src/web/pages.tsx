@@ -304,7 +304,7 @@ export function ChipPage({ ruid, state, run }: PageProps & { ruid: string }) {
   const repair = (keep: "label" | "sound") => run(async () => { const { undo } = await api<{ undo: number }>(`/chips/${ruid}/repair`, "POST", { keep, source: chip.source, model: chip.model }); setUndo(undo); setVersion(version + 1); });
   const file = chip.source.startsWith("lib://") && !item ? `file:${chip.source.slice(6)}` : null;
   return <main>
-    <Say title={t(chip.mismatch ? "chip.wrong" : "chip.good")} text={t(chip.mismatch ? "chip.wrongText" : "chip.goodText")}><Button kind="line" icon="back" onClick={() => go("/chips")}>{t("nav.chips")}</Button>{undo && <Button kind="line" icon="undo" onClick={async () => { await run(() => api(`/chips/${ruid}/restore`, "POST", { undo })); setUndo(null); setVersion(version + 1); }}>{t("map.undo")}</Button>}</Say>
+    <Say title={t(chip.mismatch ? "chip.wrong" : "chip.good")} text={t(chip.mismatch ? "chip.wrongText" : "chip.goodText")}><Button kind="line" icon="back" onClick={() => go("/chips")}>{t("nav.chips")}</Button>{(undo ?? chip.undo) && <Button kind="line" icon="undo" onClick={async () => { await run(() => api(`/chips/${ruid}/restore`, "POST", { undo: undo ?? chip.undo })); setUndo(null); setVersion(version + 1); }}>{t("map.undo")}</Button>}</Say>
     <div class="cols"><section class="panel"><div class="row" style="flex-wrap:wrap;gap:24px;margin-bottom:20px;padding:6px"><Disc chip={chip} size={150} /><div class="grow" style="min-width:200px"><h2>{chipName(chip)}</h2>{plays && <p class="muted" style="margin-top:6px">{t("chip.calls", { name: itemName(plays) })}</p>}</div></div>
       {chip.exists && chip.source.startsWith("lib://") && <div style="margin-bottom:22px"><Listen big sound={soundOf(chip.source, item ? itemName(item) : chipName(chip), item ? itemCover(item) : chipPicture(chip.picture))} /></div>}
       {plays ? <><h3 style="margin-bottom:12px">{t("chip.right")}</h3><div class="stack">{named && <button type="button" class="boxrow" onClick={() => repair("label")}><span style="width:60px"><Cover src={itemCover(named)} name={named.title} /></span><b class="display">{t("chip.playLabel", { name: itemName(named) })}</b></button>}<button type="button" class="boxrow" onClick={() => repair("sound")}><span style="width:60px"><Cover src={itemCover(plays)} name={plays.title} /></span><b class="display">{t("chip.nameSound", { name: itemName(plays) })}</b></button></div></>
@@ -425,5 +425,6 @@ export function Settings({ state, run, refresh }: PageProps) {
       <SourceSettings state={state} run={run} refresh={refresh} />
       <NotifySettings state={state} run={run} refresh={refresh} />
     </div></div>
+    <p class="small muted gap">{t("set.version", { v: state.version })}</p>
   </main>;
 }

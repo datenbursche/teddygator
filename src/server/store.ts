@@ -26,10 +26,41 @@ export interface Item {
 export interface Series { id: string; name: string; rule: SeriesRule; perChip: number; auto: boolean; createdAt: number; /** Books that existed when the series was added and were not wanted. */ skipped: string[]; /** One story with the latest episodes instead of one for each. */ newest?: boolean; /** Several episodes on one chip play the latest one first. */ latestFirst?: boolean; /** How often one story with the latest episodes is renewed. */ every?: Rhythm; weekday?: number; /** The last look at the source that worked. */ checkedAt?: number; /** Somebody stopped the preparation when this was the latest episode, so it is left alone until there is another one. */ held?: string; /** Settings changed since then. */ changed?: boolean; /** How the programme usually appears. */ profile?: Profile | null; trouble?: Trouble }
 
 const DEFAULTS = {
-  teddycloudUrl: "", audiobookshelfUrl: "", audiobookshelfToken: "", /** Chosen libraries, null: never asked. */ audiobookshelfLibraries: null as string[] | null, ardOn: true, navidromeUrl: "", navidromeUser: "", navidromePassword: "", box: "", language: "auto", theme: "dark", passwordHash: "",
+  teddycloudUrl: "", audiobookshelfUrl: "", audiobookshelfToken: "", /** Chosen libraries, null: never asked. */ audiobookshelfLibraries: null as string[] | null, /** Off until somebody wants it: the programmes belong to others. */ ardOn: false, navidromeUrl: "", navidromeUser: "", navidromePassword: "", box: "", language: "auto", /** What "auto" came to in the browser that was here last. */ spoken: "de" as "de" | "en", theme: "dark", passwordHash: "",
   /** Where messages go, empty: nowhere. */ notifyKind: "" as string, notifyUrl: "", notifyToken: "", notifyTarget: "", /** Address and language of the page they were set up on. */ notifyPage: "", notifyLanguage: "en", knownBoxes: [] as string[],
 };
 export type Settings = typeof DEFAULTS;
+
+const ID = /^[\w-]+$/, isText = (value: unknown): value is string => typeof value === "string", texts = (value: unknown) => Array.isArray(value) && value.every(isText);
+function must(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(`Backup: ${what}`); }
+/**
+ * A backup is a file somebody hands in. Ids become folder names, and older files and pictures are deleted in TeddyCloud later,
+ * so everything that reaches such a place must look like something TeddyGator has written itself.
+ */
+export function checkBackup(data: any): void {
+  must(data && typeof data === "object" && data.settings && typeof data.settings === "object" && [data.series, data.items, data.mappings].every(Array.isArray), "shape");
+  for (const [key, value] of Object.entries(data.settings)) {
+    if (!(key in DEFAULTS)) continue;
+    const usual = DEFAULTS[key as keyof Settings];
+    must(key === "audiobookshelfLibraries" ? value === null || texts(value) : Array.isArray(usual) ? texts(value) : typeof value === typeof usual, `setting ${key}`);
+  }
+  for (const series of data.series) must(series && isText(series.id) && ID.test(series.id) && isText(series.name) && series.rule && isText(series.rule.kind) && isText(series.rule.value) && texts(series.skipped ?? []) && Number.isFinite(series.perChip) && Number.isFinite(series.createdAt), "series");
+  for (const item of data.items) {
+    must(item && isText(item.id) && ID.test(item.id) && (item.seriesId == null || (isText(item.seriesId) && ID.test(item.seriesId))) && Number.isFinite(item.createdAt), "story id");
+    must(["title", "episode", "state", "source", "model"].every((key) => isText(item[key])) && Array.isArray(item.parts), "story");
+    for (const part of item.parts) must(part && isText(part.bookId) && isText(part.title) && Array.isArray(part.stories) && part.stories.every((story: any) => story && isText(story.title) && Number.isFinite(story.seconds) && Array.isArray(story.chapters) && story.chapters.every(Number.isInteger)), "part");
+    must(item.old === undefined || (Array.isArray(item.old) && item.old.every((entry: any) => entry && isText(entry.source) && OWN_FILE.test(entry.source) && Number.isFinite(entry.since))), "older files");
+    must(item.picture === undefined || item.picture === "" || (isText(item.picture) && /^\/library\/coverart\/[^/\\]+$/.test(item.picture) && !item.picture.includes("..")), "picture");
+    must(item.cover === undefined || isText(item.cover), "cover");
+    must(item.live === undefined || (item.live && isText(item.live.token) && /^[0-9a-f]{32}$/.test(item.live.token) && ["station", "music", "stories"].includes(item.live.kind)), "live");
+  }
+  for (const row of data.mappings) {
+    must(row && isText(row.ruid) && /^[0-9a-f]{16}$/.test(row.ruid) && isText(row.box) && /^[\w.:-]+$/.test(row.box) && isText(row.item_id) && Number.isFinite(row.at), "history");
+    for (const text of [row.before, row.after ?? "{}"]) { must(isText(text), "history"); const content = JSON.parse(text); must(content && typeof content === "object" && isText(content.source ?? ""), "history"); }
+  }
+}
+/** A file of our own in TeddyCloud: in our folder, and nowhere else by way of "..". */
+const OWN_FILE = /^lib:\/\/teddygator\/(?!\.\.?\.taf$)[^/\\]+\.taf$/;
 
 export class Store implements MappingLog {
   private db: Database;
@@ -51,6 +82,8 @@ export class Store implements MappingLog {
       CREATE TABLE IF NOT EXISTS heard (item_id TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (item_id, key));`);
     // What a change put on the chip. Added later, older rows do not know it.
     if (!(this.db.query("PRAGMA table_info(mapping)").all() as { name: string }[]).some((column) => column.name === "after")) this.db.exec("ALTER TABLE mapping ADD COLUMN after TEXT");
+    // Until 0.16 the ARD was on from the start. Whoever used TeddyGator before keeps it. Noted once, so a new installation is not taken for an old one later.
+    if (!this.db.query("SELECT 1 FROM setting WHERE key = 'ardOn'").get()) this.saveSettings({ ardOn: !!this.db.query("SELECT 1 FROM setting UNION ALL SELECT 1 FROM item UNION ALL SELECT 1 FROM series LIMIT 1").get() });
     for (const item of this.items()) if (item.pending) { this.unfinished.add(item.pending); this.saveItem({ ...item, pending: undefined }); }
     // Work that was interrupted by a restart starts over.
     this.db.exec("UPDATE item SET state = 'queued' WHERE state = 'preparing'");
@@ -98,24 +131,38 @@ export class Store implements MappingLog {
   }
   /** The latest change of a chip, as long as nobody has taken it back. Older ones would overwrite what came after them. */
   recorded(id: number, ruid: string): { box: string; before: Omit<ChipContent, "cloud_auth">; after: { source: string; model: string } } | null {
-    const row = this.db.query("SELECT id, box, before, after FROM mapping WHERE ruid = ? AND undone = 0 ORDER BY id DESC LIMIT 1").get(ruid) as { id: number; box: string; before: string; after: string | null } | null;
-    return row?.id === id && row.after ? { box: row.box, before: JSON.parse(row.before), after: JSON.parse(row.after) } : null;
+    const row = this.db.query("SELECT box, before, after FROM mapping WHERE id = ? AND ruid = ? AND undone = 0").get(id, ruid) as { box: string; before: string; after: string | null } | null, after = row?.after ? JSON.parse(row.after) : null;
+    return row && after && this.undoable(ruid, after.source, after.model) === id ? { box: row.box, before: JSON.parse(row.before), after } : null;
   }
   /** The older file of a rolling story may be gone by now, so its chip gets the current episode back. */
   current<T extends { source: string; tonie_model: string }>(chip: T): T {
     const items = this.items(), item = items.find((entry) => entry.rolling && entry.source && entry.model === chip.tonie_model);
     return item && chip.source.startsWith("lib://teddygator/") && !items.some((entry) => entry.source === chip.source) ? { ...chip, source: item.source } : chip;
   }
+  /** A change that was noted before writing and then certainly did not happen. */
+  forget = (id: number) => void this.db.query("DELETE FROM mapping WHERE id = ?").run(id);
+  /** The change that can still be taken back for this chip, if it carries what that change put on it. */
+  undoable(ruid: string, source: string, model: string): number | null {
+    for (const row of this.db.query("SELECT id, before, after FROM mapping WHERE ruid = ? AND undone = 0 ORDER BY id DESC").all(ruid) as { id: number; before: string; after: string | null }[]) {
+      const before = JSON.parse(row.before), after = row.after ? JSON.parse(row.after) : null;
+      if (after && after.source === source && after.model === model) return row.id;
+      // The chip still carries what was on it before: this change was noted, but TeddyCloud never made it. The one before it counts.
+      if (!after || before.source !== source || before.tonie_model !== model) return null;
+    }
+    return null;
+  }
   played = (ruid: string): boolean => (this.db.query("SELECT count(*) AS n FROM mapping WHERE ruid = ?").get(ruid) as { n: number }).n > 1;
   markUndone = (id: number) => void this.db.query("UPDATE mapping SET undone = 1 WHERE id = ?").run(id);
   /** Everything needed to move to another server. Keys and passwords stay behind, and so do the files of own recordings. */
   backup() {
     const { teddycloudUrl: _t, audiobookshelfToken: _a, navidromePassword: _n, passwordHash: _p, notifyKind: _k, notifyUrl: _u, notifyToken: _o, notifyTarget: _g, notifyPage: _e, notifyLanguage: _l, ...settings } = this.settings();
-    return { teddygator: 1, at: Date.now(), settings, series: this.series(), items: this.items(), mappings: this.db.query("SELECT at, ruid, box, item_id, before, after, undone FROM mapping ORDER BY id").all(), unfinished: this.unfinished.all() };
+    // Files of a run under way are not part of it: by the time the backup is used, such a file may be finished and playing on chips. The empty list is for older versions.
+    return { teddygator: 1, at: Date.now(), settings, series: this.series(), items: this.items(), mappings: this.db.query("SELECT at, ruid, box, item_id, before, after, undone FROM mapping ORDER BY id").all(), unfinished: [] as { path: string; since: number }[] };
   }
   get empty(): boolean { return !this.items().length && !this.series().length; }
   /** All or nothing. Only an empty shelf is filled, so nothing is ever lost. */
   restore(data: ReturnType<Store["backup"]>): void {
+    checkBackup(data);
     this.db.transaction(() => {
       // An address that was given here belongs to this server.
       const own = this.settings();
@@ -124,7 +171,6 @@ export class Store implements MappingLog {
       for (const item of [...data.items].reverse()) this.saveItem(item.state === "preparing" ? { ...item, state: "queued" } : item);
       const add = this.db.query("INSERT INTO mapping (at, ruid, box, item_id, before, after, undone) VALUES ($at, $ruid, $box, $item_id, $before, $after, $undone)");
       for (const row of data.mappings as Record<string, string | number>[]) add.run({ at: row.at!, ruid: row.ruid!, box: row.box!, item_id: row.item_id!, before: row.before!, after: row.after ?? null, undone: row.undone ?? 0 });
-      for (const { path } of data.unfinished) this.unfinished.add(path);
     })();
   }
   close = () => this.db.close();

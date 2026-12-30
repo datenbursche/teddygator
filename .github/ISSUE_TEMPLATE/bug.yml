@@ -13,7 +13,7 @@ body:
     attributes: { label: How can it be seen again? }
   - type: input
     id: versions
-    attributes: { label: Versions, placeholder: "TeddyGator 0.16.1, TeddyCloud 0.7.1, Docker or Bun" }
+    attributes: { label: Versions, placeholder: "TeddyGator 0.17.0, TeddyCloud 0.7.1, Docker or Bun" }
     validations: { required: true }
   - type: input
     id: device

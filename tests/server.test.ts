@@ -141,7 +141,7 @@ describe("app", () => {
     cloud.state.secondsOf = (data) => data.length < 8 ? 0 : new DataView(data.buffer).getFloat64(0);
     dir = await mkdtemp(join(tmpdir(), "teddygator-"));
     const store = new Store(join(dir, "db.sqlite"));
-    store.saveSettings({ teddycloudUrl: cloud.url, audiobookshelfUrl: shelf.url, audiobookshelfToken: TOKEN, navidromeUrl: music.url, navidromeUser: "test", navidromePassword: PASSWORD, box: BOX });
+    store.saveSettings({ teddycloudUrl: cloud.url, audiobookshelfUrl: shelf.url, audiobookshelfToken: TOKEN, navidromeUrl: music.url, navidromeUser: "test", navidromePassword: PASSWORD, box: BOX, ardOn: true });
     app = createApp({ store, workDir: join(dir, "work"), assets: () => null, ardApi: ard.url, measure: async (path) => new DataView(await Bun.file(path).arrayBuffer()).getFloat64(0), split: async (_input, chapters, out) => Promise.all(chapters.map(async (chapter, i) => {
       const data = new Uint8Array(10); new DataView(data.buffer).setFloat64(0, chapter.end - chapter.start);
       const name = join(out, `${i}.flac`); await Bun.write(name, data); return name;
@@ -358,7 +358,9 @@ describe("app", () => {
   test("a new address asks for the libraries again, a single library never asks", async () => {
     expect((await call("GET", "/api/books")).body).toMatchObject({ choose: false, more: false });
     await call("PUT", "/api/libraries", { ids: ["kids"] });
-    await call("PUT", "/api/settings", { audiobookshelfUrl: "http://127.0.0.1:1", audiobookshelfToken: "x" });
+    // An address is only kept once it answered, so the new one is a second Audiobookshelf.
+    const second = fakeShelf([episode(9)]);
+    try { expect((await call("PUT", "/api/settings", { audiobookshelfUrl: second.url, audiobookshelfToken: TOKEN })).status).toBe(200); } finally { second.stop(); }
     expect(app.store.settings().audiobookshelfLibraries).toBeNull();
   });
 
@@ -611,8 +613,9 @@ describe("app", () => {
       expect(new Set(music.state.queries)).toEqual(new Set([""]));
       expect(JSON.stringify((await call("GET", "/api/state")).body)).not.toContain(PASSWORD);
       expect((await call("PUT", "/api/settings", { navidromeUrl: "http://127.0.0.1:1" })).body.hasNavidromePassword).toBe(false);
-      await call("PUT", "/api/settings", { navidromeUrl: music.url, navidromePassword: "wrong" });
-      expect((await call("GET", "/api/music")).body.error).toBe("navidrome");
+      // A wrong password is refused right away and not kept.
+      expect((await call("PUT", "/api/settings", { navidromeUrl: music.url, navidromePassword: "wrong" })).body.error).toBe("navidrome-rejected");
+      expect((await call("GET", "/api/music")).body.error).toBe("not-configured");
     });
   });
 

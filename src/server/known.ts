@@ -31,6 +31,9 @@ export class Known<T> {
     return answer;
   }
 
+  /** The answer as it is after the last change, however long that takes. For lists where an older answer would show something that is gone. */
+  current(): Promise<T> { return this.last?.round === this.round ? this.get() : this.ask(); }
+
   /** `otherwise` is the answer if nothing is known in time. Without it the first one asking waits as long as it takes. */
   async get(otherwise?: T): Promise<T> {
     const last = this.last;

@@ -1,4 +1,4 @@
-/** Where stories come from: the row of sources, the ARD Audiothek and the settings. */
+/** Where stories come from: the row of sources, ARD Sounds (the former ARD Audiothek) and the settings. */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Show } from "../server/ard.ts";
 import { api, type State } from "./api.ts";
@@ -47,6 +47,6 @@ export function SourceSettings({ state, run, refresh }: PageProps) {
       <Field label={t("set.musicUrl")} type="url" value={url} onInput={(value) => { setUrl(value); if (value !== settings.navidromeUrl) setReplace(true); }} placeholder="http://navidrome.local" /><Field label={t("set.musicUser")} value={user} onInput={setUser} />
       {replace ? <><Field label={t("login.password")} type="password" value={password} onInput={setPassword} /><p class="small muted">{t("set.musicHint")}</p></> : <div class="row"><Icon name="lock" size={22} /><span class="grow">{t("set.passwordStored")}</span><Button kind="line" onClick={() => setReplace(true)}>{t("set.replace")}</Button></div>}
       <Button submit kind="line" disabled={!url || !user || (replace && !password)}>{t("set.save")}</Button>{saved && <p class="status ok" role="status"><Icon name="ok" size={20} />{t("set.saved")}</p>}</form></Panel>
-    <Panel title="ARD Audiothek"><Switch label={t("set.ard")} hint={t("set.ardHint")} on={settings.ardOn} onChange={(ardOn) => run(async () => { await api("/settings", "PUT", { ardOn }); await refresh(); })} /></Panel>
+    <Panel title="ARD Sounds"><Switch label={t("set.ard")} hint={t("set.ardHint")} on={settings.ardOn} onChange={(ardOn) => run(async () => { await api("/settings", "PUT", { ardOn }); await refresh(); })} /></Panel>
   </>;
 }

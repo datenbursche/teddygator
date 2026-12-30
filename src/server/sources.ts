@@ -6,7 +6,15 @@ import type { Uploads } from "./uploads.ts";
 
 export type SourceName = "audiobookshelf" | "ard" | "navidrome" | "own" | "radio";
 /** `code` tells the page which source did not deliver. */
-export class SourceError extends Error { constructor(public code: SourceName, message: string, /** What the source answered, if it did. */ public status?: number) { super(message); } }
+export class SourceError extends Error {
+  constructor(public code: SourceName, message: string, /** What the source answered, if it did. */ public status?: number, /** Nobody answered at all. */ public silent = false) { super(message); }
+  /** For the page: whether the address or the key is the problem, where that can be told apart. */
+  get shown(): string {
+    if (this.silent && this.code !== "own") return `${this.code}-unreachable`;
+    if (this.code !== "audiobookshelf" && this.code !== "navidrome") return this.code;
+    return this.status === 401 ? `${this.code}-rejected` : this.status === 403 ? `${this.code}-forbidden` : this.status === 404 ? `${this.code}-elsewhere` : this.code;
+  }
+}
 
 export interface Source {
   readonly configured: boolean;
@@ -48,7 +56,7 @@ export const part = (range?: string): Record<string, string> => (range ? { Range
 export async function ask(code: SourceName, url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
   let response: Response;
   try { response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); }
-  catch (error) { throw new SourceError(code, `${code} did not answer: ${(error as Error).message}`); }
+  catch (error) { throw new SourceError(code, `${code} did not answer: ${(error as Error).message}`, undefined, true); }
   if (!response.ok) throw new SourceError(code, `${code} answered ${response.status}`, response.status);
   return response;
 }

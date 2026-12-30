@@ -4,9 +4,13 @@ import en from "./locales/en.json";
 const texts: Record<string, Record<string, string>> = { de, en };
 let language = "de";
 
-export function setLanguage(choice: string): void {
+/** What a choice comes to on this device. */
+export function languageOf(choice: string): string {
   const wanted = choice === "auto" ? navigator.language.slice(0, 2) : choice;
-  language = wanted in texts ? wanted : "en";
+  return wanted in texts ? wanted : "en";
+}
+export function setLanguage(choice: string): void {
+  language = languageOf(choice);
   document.documentElement.lang = language;
 }
 /** "story.one" / "story.other" are chosen by `n`. */

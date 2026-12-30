@@ -1,4 +1,4 @@
-/** Read-only client for the public ARD Audiothek. No account, no key. */
+/** Read-only client for the public ARD Sounds, the former ARD Audiothek, whose interface still answers under the old name. No account, no key. */
 import type { Book, BookDetail, SeriesRule } from "./audiobookshelf.ts";
 import { ask, part, SourceError, type Source } from "./sources.ts";
 
@@ -7,6 +7,8 @@ export interface Show { id: string; title: string; about: string; count: number;
 const CHILDREN = "42914714";
 /** Some programmes have more than a thousand episodes. Older ones than these are not offered. */
 export const MAX_EPISODES = 200;
+/** Addresses of pictures that are kept in mind. Enough for every programme somebody looks at, and it does not grow with every search. */
+const PICTURES = 3000;
 const PICTURE = "image{url url1X1}", SHOW = `id title synopsis numberOfElements lastItemAdded ${PICTURE}`, EPISODE = `id title duration publishDate isPublished audios{downloadUrl} ${PICTURE}`;
 
 export class Ard implements Source {
@@ -16,10 +18,10 @@ export class Ard implements Source {
   get configured(): boolean { return this.on(); }
 
   private async query(query: string, variables: Record<string, string>): Promise<any> {
-    if (!this.on()) throw new SourceError("ard", "The ARD Audiothek is switched off");
+    if (!this.on()) throw new SourceError("ard", "ARD Sounds is switched off");
     const response = await ask("ard", `${this.api}/graphql`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "podcast-client/1.0" }, body: JSON.stringify({ query, variables }) });
     const { data } = (await response.json().catch(() => ({}))) as { data?: any };
-    if (!data) throw new SourceError("ard", "The ARD Audiothek sent no data");
+    if (!data) throw new SourceError("ard", "ARD Sounds sent no data");
     return data;
   }
 
@@ -92,7 +94,11 @@ export class Ard implements Source {
   }
   private remember(id: string, node: any): void {
     const url = node.image?.url1X1 || node.image?.url;
-    if (typeof url === "string" && /^https?:\/\//.test(url)) this.pictures.set(id, url);
+    if (typeof url !== "string" || !/^https?:\/\//.test(url)) return;
+    // Put at the end again, so the ones asked for longest ago go first.
+    this.pictures.delete(id);
+    this.pictures.set(id, url);
+    for (const old of this.pictures.keys()) { if (this.pictures.size <= PICTURES) break; this.pictures.delete(old); }
   }
 }
 

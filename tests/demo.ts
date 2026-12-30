@@ -53,7 +53,7 @@ const { app, server } = await serve({
   env: process.env.DEMO_EMPTY ? {} : { TEDDYCLOUD_URL: cloud.url, AUDIOBOOKSHELF_URL: shelf.url, AUDIOBOOKSHELF_TOKEN: TOKEN, NAVIDROME_URL: music.url, NAVIDROME_USER: "demo", NAVIDROME_PASSWORD: PASSWORD },
 });
 if (!process.env.DEMO_EMPTY) {
-  app.store.saveSettings({ box: "AAAA00000001", language: "de", audiobookshelfLibraries: ["kids"] });
+  app.store.saveSettings({ box: "AAAA00000001", language: "de", audiobookshelfLibraries: ["kids"], ardOn: true });
   const wait = async () => { while (app.store.items().some((item) => ["queued", "preparing"].includes(item.state))) await Bun.sleep(50); };
   const add = async (...ids: string[]) => { for (const id of ids) { const item = await app.library.addBook(id, null, false); await app.library.prepare(item.id); } await wait(); };
   for (const [name, perChip] of [["Kapitän Kork", 1], ["Bagger Bodo", 3]] as const) await app.library.addSeries(name, { kind: "series", value: name }, perChip, false, "all");
@@ -80,7 +80,8 @@ if (!process.env.DEMO_EMPTY) {
   app.store.saveSettings({ audiobookshelfLibraries: null }); // so the question can be tried
 }
 /** Plays the part of the hand that puts a chip on the box: /place?chip=empty|used|bought|unsure, /box?online=0|1, /cloud?up=0 */
-let fresh = 0x300;
+// Starts above every chip that is placed beforehand, so the first one is already the kind that was asked for.
+let fresh = 0x400;
 Bun.serve({ port: Number(server.port) + 1, hostname: "0.0.0.0", fetch(request) {
   const url = new URL(request.url), kind = url.searchParams.get("chip");
   if (url.pathname === "/place") cloud.place("AAAA00000001", chipId(++fresh), kind === "used" ? { source: "lib://old/lullabies.taf", tonie_model: "Schlaflieder" } : kind === "bought" ? { cloud_auth: "ab".repeat(32) } : kind === "unsure" ? { cloud_auth: "" } : {});

@@ -1,6 +1,6 @@
 {
   "name": "teddygator",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "A friendly gateway that puts your own stories on chips, on top of TeddyCloud",
   "license": "AGPL-3.0-only",
   "type": "module",

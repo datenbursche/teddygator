@@ -57,6 +57,12 @@ export async function pieceOf(load: (range?: string) => Promise<Response>, type:
   if (end < start) return new Response(null, { status: 416 });
   const answer = await load(`bytes=${start}-${end}`), partly = answer.status === 206;
   const total = Number(partly ? answer.headers.get("content-range")?.split("/")[1] : answer.headers.get("content-length"));
+  if (!(total > 0) && partly) {
+    // A part of unknown whole. It is passed on as the part it is, never as if it were everything.
+    const bytes = await take(answer, 0, end - start + 1);
+    if (!bytes.length) return new Response(null, { status: 416 });
+    return new Response(bytes as unknown as BodyInit, { status: 206, headers: { ...headers, "Content-Range": `bytes ${start}-${start + bytes.length - 1}/*`, "Content-Length": String(bytes.length) } });
+  }
   if (!(total > 0)) return new Response(answer.body, { headers }); // Nobody knows how long it is, so it can only be played from the start.
   if (start >= total) { await answer.body?.cancel(); return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${total}` } }); }
   const until = Math.min(end, total - 1), bytes = await take(answer, partly ? 0 : start, until - start + 1);

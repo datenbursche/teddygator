@@ -6,7 +6,9 @@ export const PRESETS = ["none", "level", "armchair", "cassette", "outside"] as c
 export type Preset = (typeof PRESETS)[number];
 /** `cut`: shorten long pauses to a good second. `start` and `end` in seconds of the original, `end` null: until it is over. */
 export interface Sound { preset: Preset; cut: boolean; start: number; end: number | null }
-export class SoundError extends Error {}
+export class SoundError extends Error { constructor(message: string, public code: "" | "too-long" = "") { super(message); } }
+/** Longer than any story. A small file may claim to be days long, and measuring it would keep the server busy for as long. */
+export const MAX_SECONDS = 24 * 3600;
 
 /** As loud as bought stories, so nobody has to reach for the ears of the box. */
 export const LOUDNESS = -16;
@@ -33,25 +35,34 @@ async function run(args: string[], stop?: AbortSignal): Promise<{ out: string; l
 const ffmpeg = (args: string[], stop?: AbortSignal) => run(["ffmpeg", "-hide_banner", "-nostats", "-y", ...args], stop);
 
 export interface Facts { seconds: number; title: string; album: string; picture: boolean; peaks: number[] }
-const BARS = 200;
+const BARS = 200, VALUES = BARS * 32;
+/** One file is measured at a time, so several uploads do not multiply the work. */
+let measuring: Promise<unknown> = Promise.resolve();
+export const inspect = (path: string, longest = MAX_SECONDS): Promise<Facts> => { const next = measuring.then(() => measure(path, longest)); measuring = next.catch(() => {}); return next; };
 /** Decodes the whole file: that proves it is sound, gives its true length and the shape for the picture of it. */
-export async function inspect(path: string): Promise<Facts> {
-  const { out } = await run(["ffprobe", "-v", "error", ...SAFE, "-show_entries", "stream=codec_type:format_tags=title,album", "-of", "json", path]);
-  const { streams = [], format = {} } = JSON.parse(out) as { streams?: { codec_type: string }[]; format?: { tags?: Record<string, string> } };
+async function measure(path: string, longest: number): Promise<Facts> {
+  const { out } = await run(["ffprobe", "-v", "error", ...SAFE, "-show_entries", "stream=codec_type:format=duration:format_tags=title,album", "-of", "json", path]);
+  const { streams = [], format = {} } = JSON.parse(out) as { streams?: { codec_type: string }[]; format?: { duration?: string; tags?: Record<string, string> } };
   if (!streams.some((stream) => stream.codec_type === "audio")) throw new SoundError("No sound in this file");
+  if (Number(format.duration) > longest) throw new SoundError("This file is longer than a day", "too-long");
   const tags = Object.fromEntries(Object.entries(format.tags ?? {}).map(([key, value]) => [key.toLowerCase(), value.trim()]));
   // 100 values per second are plenty for a picture, and an hour of them is small.
-  const child = Bun.spawn(["ffmpeg", "-v", "error", ...SAFE, "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], { stdout: "pipe", stderr: "ignore" });
-  const loud: number[] = [];
+  const child = Bun.spawn(["ffmpeg", "-v", "error", ...SAFE, "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "4000", "-t", String(longest + 1), "-f", "s16le", "-"], { stdout: "pipe", stderr: "ignore" });
+  // The header may lie about the length, so the decoder stops by itself, and the values for the picture never grow beyond a fixed number.
+  let loud: number[] = [], every = 40;
   let count = 0, peak = 0, half: number | null = null;
   for await (const chunk of child.stdout) for (const byte of chunk) {
     if (half === null) { half = byte; continue; }
     const value = Math.abs(((half | (byte << 8)) << 16) >> 16);
     half = null;
     if (value > peak) peak = value;
-    if (++count % 40 === 0) { loud.push(peak); peak = 0; }
+    if (++count % every === 0) {
+      loud.push(peak); peak = 0;
+      if (loud.length >= VALUES * 2) { loud = Array.from({ length: VALUES }, (_, i) => Math.max(loud[i * 2]!, loud[i * 2 + 1]!)); every *= 2; }
+    }
   }
   const seconds = count / 4000;
+  if (seconds > longest) { await child.exited; throw new SoundError("This file is longer than a day", "too-long"); }
   if (seconds < 0.5) throw new SoundError("Nothing to hear in this file");
   const top = Math.max(1, ...Array.from({ length: BARS }, (_, i) => highest(loud, i))), peaks = Array.from({ length: BARS }, (_, i) => Math.round((highest(loud, i) / top) * 100));
   await child.exited;

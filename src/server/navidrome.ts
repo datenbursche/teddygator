@@ -27,9 +27,13 @@ export class Navidrome implements Source {
   }
   private async json(method: string, values: Record<string, string> = {}): Promise<any> {
     const answer = ((await (await this.request(method, values)).json().catch(() => ({}))) as any)["subsonic-response"];
-    if (answer?.status !== "ok") throw new SourceError("navidrome", answer?.error?.message ?? "Navidrome sent something unexpected");
+    // Subsonic numbers its problems: 40 and 41 are a wrong name or password, 50 is an account that may not do this. No such answer at all means that something else lives at this address.
+    const problem = Number(answer?.error?.code);
+    if (answer?.status !== "ok") throw new SourceError("navidrome", answer?.error?.message ?? "Navidrome sent something unexpected", !answer ? 404 : problem === 40 || problem === 41 ? 401 : problem === 50 ? 403 : undefined);
     return answer;
   }
+  /** Whether address, name and password are right. */
+  check = async (): Promise<void> => void (await this.json("ping"));
   /** Problems arrive as JSON with status 200, also where a file was asked for. */
   private async file(method: string, values: Record<string, string>, timeoutMs?: number, range?: string): Promise<Response> {
     const response = await this.request(method, values, timeoutMs, range);

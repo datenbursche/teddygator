@@ -18,7 +18,9 @@ export function fakeCloud() {
   const state = {
     boxes: [{ ID: "AAAA00000001", boxName: "Kinderzimmer", boxModel: "03-0009" }, { ID: "AAAA00000002", boxName: "Reisebox", boxModel: "03-0009" }],
     online: { AAAA00000001: true } as Record<string, boolean>, last: {} as Record<string, string>, chips: new Map<string, ChipContent>(), custom: [] as any[], info: {} as Record<string, any>,
-    lostSeconds: 0, failWrites: false, loseAnswer: false, noTracks: false, encodeMs: 0, tagsMs: 0, tagsAsked: 0, writes: [] as string[], files, dirs, secondsOf: (_data: Uint8Array) => 60,
+    lostSeconds: 0, failWrites: false, loseAnswer: false, noTracks: false, encodeMs: 0, tagsMs: 0, tagsAsked: 0, writes: [] as string[], files, dirs,
+    /** Chips with a sound file right in their folder, which their entry does not name. */ sound: new Set<string>(), /** Chips whose entry lacks fields. */ broken: new Set<string>(), /** The list of chips comes without chips, or without the list. */ tagsAnswer: null as object | null,
+    /** After the next write, chips cannot be read. */ blindAfterWrite: false, blind: false, chipAsked: 0, filesAsked: 0, ranges: [] as string[], secondsOf: (_data: Uint8Array) => 60,
   };
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1", idleTimeout: 60,
@@ -29,23 +31,31 @@ export function fakeCloud() {
       if (path.endsWith("/internal.online")) return new Response(String(!!state.online[box]));
       if (path.endsWith("/internal.last_ruid")) return new Response(state.last[box] ?? "0".repeat(16));
       if (path.endsWith("/internal.last_ruid_time")) return new Response(state.last[box] ? "1798396988" : "0");
-      if (path.startsWith("/content/json/get/")) return Response.json(state.chips.get(path.split("/").at(-1)!) ?? emptyChip());
+      if (path.startsWith("/content/json/get/")) {
+        state.chipAsked++;
+        if (state.blind) return new Response("busy", { status: 500 });
+        if (state.broken.has(path.split("/").at(-1)!)) return Response.json({ source: "" });
+        return Response.json(state.chips.get(path.split("/").at(-1)!) ?? emptyChip());
+      }
       if (path.startsWith("/content/json/set/")) {
         if (state.failWrites) return new Response("no", { status: 500 });
         const ruid = path.split("/").at(-1)!, form = new URLSearchParams(await request.text()), chip = state.chips.get(ruid) ?? emptyChip();
         state.chips.set(ruid, { ...chip, source: form.get("source") ?? chip.source, tonie_model: form.get("tonie_model") ?? chip.tonie_model, claimed: form.get("claimed") === "true", live: form.get("live") === "true", nocloud: form.get("nocloud") === "true" });
         state.writes.push(ruid);
+        if (state.blindAfterWrite) state.blind = true;
         if (state.loseAnswer) return new Response("lost", { status: 500 });
         return new Response("OK");
       }
       if (path === "/api/getTagIndex") { state.tagsAsked++; await Bun.sleep(state.tagsMs); }
+      if (path === "/api/getTagIndex" && state.tagsAnswer) return Response.json(state.tagsAnswer);
       if (path === "/api/getTagIndex") return Response.json({ tags: [...state.chips].map(([ruid, chip]) => {
         const entry = state.custom.find((tonie) => tonie.model === chip.tonie_model);
-        return { ruid, type: "tag", valid: !!chip.source, exists: !!chip.source, live: false, claimed: chip.claimed, hide: chip.hide, source: chip.source, tonieInfo: { model: chip.tonie_model, series: entry?.series ?? "", episode: entry?.episodes ?? "", picture: entry?.pic ?? "", tracks: entry?.tracks ?? [] } };
+        return { ruid, type: "tag", valid: !!chip.source || state.sound.has(ruid), exists: !!chip.source || state.sound.has(ruid), live: false, claimed: chip.claimed, hide: chip.hide, source: chip.source, tonieInfo: { model: chip.tonie_model, series: entry?.series ?? "", episode: entry?.episodes ?? "", picture: entry?.pic ?? "", tracks: entry?.tracks ?? [] } };
       }) });
       if (path === "/api/toniesCustomJson") return Response.json(state.custom);
       if (path === "/api/toniesCustomJsonUpsert") { const entry: any = await request.json(); state.custom = [...state.custom.filter((tonie) => tonie.model !== entry.model), entry]; return new Response("OK"); }
       if (path === "/api/fileIndexV2") {
+        state.filesAsked++;
         const dir = url.searchParams.get("path") ?? "", prefix = dir ? `${dir}/` : "";
         const inside = (name: string) => name.startsWith(prefix) && name !== dir && !name.slice(prefix.length).includes("/");
         return Response.json({ files: [
@@ -66,6 +76,9 @@ export function fakeCloud() {
       if (path === "/api/fileDelete") { files.delete(await request.text()); return new Response("OK"); }
       if (path === "/api/dirDelete") { const name = await request.text(); if ([...files.keys()].some((file) => file.startsWith(`${name}/`))) return new Response("not empty", { status: 500 }); dirs.delete(name); return new Response("OK"); }
       const name = decodeURIComponent(path.replace(/^\/(content|library)\//, "")), file = files.get(name);
+      const from = Number(request.headers.get("range")?.match(/^bytes=(\d+)-$/)?.[1] ?? NaN);
+      if (request.headers.has("range")) state.ranges.push(request.headers.get("range")!);
+      if (file && from >= 0) return new Response(file.data.subarray(from) as unknown as BodyInit, { status: 206, headers: { "Content-Range": `bytes ${from}-${file.data.length - 1}/${file.data.length}` } });
       return file ? new Response(file.data as unknown as BodyInit, { headers: { "Content-Type": /\.png$/.test(name) ? "image/png" : "application/octet-stream" } }) : new Response("missing", { status: 404 });
     },
   });
@@ -73,7 +86,7 @@ export function fakeCloud() {
   return { state, place, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
-export interface FakeBook { id: string; title: string; author: string; series?: string; cover: string | Uint8Array; chapters: [string, number][]; singleFile?: boolean; broken?: boolean; library?: string; addedAt?: number }
+export interface FakeBook { id: string; title: string; author: string; series?: string; cover: string | Uint8Array; chapters: [string, number][]; singleFile?: boolean; broken?: boolean; library?: string; addedAt?: number; /** What the source claims as the ending of its files. */ ext?: string }
 export const TOKEN = "test-token";
 
 export function fakeShelf(books: FakeBook[], libraries = [{ id: "kids", name: "Kinder" }]) {
@@ -84,16 +97,17 @@ export function fakeShelf(books: FakeBook[], libraries = [{ id: "kids", name: "K
     return {
       id: book.id, libraryId: book.library ?? "kids", relPath: `${book.author}/${book.title}`, addedAt: book.addedAt ?? 0,
       media: { duration: at, numAudioFiles: parts.length, metadata: { title: book.title, authorName: book.author, seriesName: book.series ?? "" },
-        ...(full ? { chapters, audioFiles: parts.map(([title, seconds], index) => ({ index: index + 1, ino: String(index), duration: seconds, metadata: { filename: `${index + 1}.mp3`, ext: ".mp3", size: 10 }, metaTags: { tagTitle: title } })) } : {}) },
+        ...(full ? { chapters, audioFiles: parts.map(([title, seconds], index) => ({ index: index + 1, ino: String(index), duration: seconds, metadata: { filename: `${index + 1}.mp3`, ext: book.ext ?? ".mp3", size: 10 }, metaTags: { tagTitle: title } })) } : {}) },
     };
   };
-  const state = { detailMs: 0, coverMs: 0, covers: 0, mostCovers: 0 };
+  const state = { detailMs: 0, coverMs: 0, covers: 0, mostCovers: 0, /** Whether the user of the key may download. */ download: true, /** Answers every file with this status instead. */ fileStatus: 0 };
   let coversNow = 0;
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     async fetch(request) {
       const path = new URL(request.url).pathname;
       if (request.headers.get("authorization") !== `Bearer ${TOKEN}`) return new Response("no", { status: 401 });
+      if (path === "/api/me") return Response.json({ id: "u", permissions: { download: state.download } });
       if (path === "/api/libraries") return Response.json({ libraries: [...libraries.map((library) => ({ ...library, mediaType: "book" })), { id: "pods", mediaType: "podcast" }] });
       const library = path.match(/^\/api\/libraries\/(\w+)\/items$/)?.[1];
       if (library) return Response.json({ results: books.filter((book) => (book.library ?? "kids") === library).map((book) => item(book, false)) });
@@ -101,6 +115,7 @@ export function fakeShelf(books: FakeBook[], libraries = [{ id: "kids", name: "K
       if (!book || (book.broken && !kind)) return new Response("no", { status: 404 });
       if (kind === "cover") { state.covers++; state.mostCovers = Math.max(state.mostCovers, ++coversNow); await Bun.sleep(state.coverMs); coversNow--; }
       if (kind === "cover") return new Response(book.cover as BodyInit, { headers: { "Content-Type": "image/png" } });
+      if (kind === "file" && state.fileStatus) return new Response("no", { status: state.fileStatus });
       if (kind === "file") { const data = new Uint8Array(10); new DataView(data.buffer).setFloat64(0, book.singleFile ? 0 : book.chapters[Number(ino)]![1]); return new Response(data); }
       await Bun.sleep(state.detailMs);
       return Response.json(item(book, true));
@@ -159,6 +174,7 @@ export function fakeNavidrome(albums: FakeAlbum[], playlists: { id: string; name
       const list = songs(), head = (album: FakeAlbum) => ({ id: album.id, name: album.title, artist: album.by, artistId: artistId(album.by), ...(album.year ? { year: album.year } : {}), songCount: album.songs.length, duration: Math.round(album.songs.reduce((sum, [, s]) => sum + s, 0)) });
       const entries = (ids: string[]) => ids.flatMap((entry) => list.find((song) => song.id === entry) ?? []);
       const artists = [...new Set(albums.map((album) => album.by))].map((name) => ({ id: artistId(name), name, albumCount: albums.filter((album) => album.by === name).length }));
+      if (method === "ping") return send({});
       if (method === "getAlbumList2") { const from = Number(form.get("offset") ?? 0); return send({ albumList2: { album: albums.slice(from, from + Math.min(500, Number(form.get("size") ?? 10))).map(head) } }); }
       if (method === "getArtists") return send({ artists: { index: artists.map((artist) => ({ name: artist.name[0], artist: [artist] })) } });
       if (method === "getArtist") { const artist = artists.find((entry) => entry.id === id); return artist ? send({ artist: { ...artist, album: albums.filter((album) => album.by === artist.name).map(head) } }) : fail("Not found"); }

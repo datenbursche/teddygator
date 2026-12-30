@@ -3,16 +3,18 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Book, BookDetail } from "./audiobookshelf.ts";
 import { SourceError, type Source } from "./sources.ts";
-import { inspect, picture, polish, PRESETS, type Preset } from "./sound.ts";
+import { inspect, picture, polish, PRESETS, SoundError, type Preset } from "./sound.ts";
 import type { Store } from "./store.ts";
 
-export type UploadProblem = "no-sound" | "no-picture" | "too-big" | "too-many-files" | "bad-range" | "nothing-uploaded" | "working" | "on-shelf" | "polish" | "gone";
+export type UploadProblem = "no-sound" | "no-picture" | "too-big" | "too-long" | "broken" | "too-many-files" | "bad-range" | "nothing-uploaded" | "working" | "on-shelf" | "polish" | "gone";
 export class UploadError extends Error { constructor(public code: UploadProblem, detail = "") { super(detail || code); } }
 
 /** `made` is the polished file and what it was made with. Null: the original is played as it is. */
 export interface Track { id: string; title: string; ext: string; size: number; seconds: number; peaks: number[]; start: number; end: number | null; made?: { key: string; file: string | null; size: number; seconds: number } }
 export interface Upload { id: string; title: string; createdAt: number; preset: Preset; /** Shorten long pauses. */ cut: boolean; /** Counts up with every new picture, 0: none. */ cover: number; tracks: Track[]; state: "draft" | "working" | "done" | "failed"; progress: number; error: string }
 export type Side = "before" | "after";
+/** How a file arrives: `stop` fires when the connection is gone, `length` is what was announced. */
+export interface Arrival { stop?: AbortSignal; length?: number }
 
 export const MAX_BYTES = 1024 ** 3, MAX_FILES = 99;
 const PREVIEW_SECONDS = 20, TYPES = new Set("mp3 m4a m4b mp4 aac wav ogg oga opus flac wma aif aiff webm mka caf amr".split(" "));
@@ -27,6 +29,8 @@ export class Uploads implements Source {
   private queue: Promise<void> = Promise.resolve();
   private runs = new Map<string, AbortController>();
   private previews = new Map<string, AbortController>();
+  /** How long a file on its way may say nothing. A phone that loses its Wi-Fi does not say goodbye, and the server would wait for it until its own much longer limit. */
+  idleMs = 30_000;
   /** `ready` puts the finished recording on the shelf, `onShelf` tells whether it is there. */
   constructor(private store: Store, private dir: string, private shelf: { ready: (upload: Upload) => Promise<void>; onShelf: (id: string) => boolean }) {
     // Whatever a restart has interrupted can simply be started again.
@@ -46,13 +50,13 @@ export class Uploads implements Source {
   }
 
   /** Takes one file. Its name is only used as a title, never as a path. */
-  async add(id: string, name: string, body: Response): Promise<Upload> {
+  async add(id: string, name: string, body: Response, arrival: Arrival = {}): Promise<Upload> {
     if (this.free(id).tracks.length >= MAX_FILES) throw new UploadError("too-many-files");
-    const track = newId(), found = name.toLowerCase().match(/\.(\w{2,4})$/)?.[1] ?? "", ext = TYPES.has(found) ? found : "bin", path = this.path(id, `${track}.${ext}`);
+    const track = newId(), found = name.toLowerCase().match(/\.(\w{2,4})$/)?.[1] ?? "", ext = TYPES.has(found) ? found : "bin", path = this.path(id, `${track}.${ext}`), inside = this.path(id, `${track}.jpg`);
     await mkdir(this.path(id), { recursive: true });
     try {
-      const size = await this.receive(body, path), facts = await inspect(path).catch((error) => { throw new UploadError("no-sound", (error as Error).message); });
-      const image = facts.picture && !this.need(id).cover ? await picture(path, this.path(id, `${track}.jpg`)).then(() => true, () => false) : false;
+      const size = await this.receive(body, path, arrival), facts = await inspect(path).catch((error) => { throw new UploadError(error instanceof SoundError && error.code === "too-long" ? "too-long" : "no-sound", (error as Error).message); });
+      const image = facts.picture && !this.need(id).cover ? await picture(path, inside).then(() => true, () => false) : false;
       const plain = name.replace(/\.\w{2,4}$/, "").replace(/_+/g, " ").trim(), title = (facts.title || plain || "?").slice(0, 120);
       const next = this.change(id, (upload) => {
         if (upload.tracks.length >= MAX_FILES) throw new UploadError("too-many-files");
@@ -60,30 +64,45 @@ export class Uploads implements Source {
       });
       return image && !next.cover ? await this.setCover(id, `${track}.jpg`) : next;
     } catch (error) { await rm(path, { force: true }); throw error; }
+    // The picture has its final name by now, or nobody wanted it.
+    finally { await rm(inside, { force: true }); }
   }
-  private async receive(body: Response, path: string): Promise<number> {
+  private async receive(body: Response, path: string, { stop, length }: Arrival = {}): Promise<number> {
     // The length may be missing or wrong, so it is counted as well.
     let size = 0;
     // Written piece by piece: Bun 1.3 crashes when the body of a request goes through a TransformStream.
     const file = Bun.file(path).writer({ highWaterMark: 1 << 20 });
+    const reader = body.body?.getReader();
+    let timer: ReturnType<typeof setTimeout> | undefined, lose = (_: Error) => {};
+    // A connection that breaks off is not always reported (Bun 1.3.8), so silence and the signal of the request end the waiting as well.
+    const lost = new Promise<never>((_, fail) => { lose = fail; }), broken = () => lose(new UploadError("broken", "The connection broke off"));
+    lost.catch(() => {});
+    stop?.addEventListener("abort", broken, { once: true });
+    if (stop?.aborted) broken();
     try {
-      const reader = body.body?.getReader();
-      for (let next = await reader?.read(); next && !next.done; next = await reader!.read()) {
+      for (;;) {
+        timer = setTimeout(() => lose(new UploadError("broken", "Nothing arrived any more")), this.idleMs);
+        const next = await Promise.race([reader?.read() ?? { done: true as const, value: undefined }, lost]);
+        clearTimeout(timer);
+        if (next.done) break;
         size += next.value.byteLength;
         if (size > MAX_BYTES) throw new UploadError("too-big");
         file.write(next.value);
         await file.flush();
       }
-    } finally { await file.end(); }
+      // Half a file may still be sound, so one that is shorter than announced is not kept.
+      if (stop?.aborted || (length !== undefined && size !== length)) throw new UploadError("broken", `${size} of ${length ?? "?"} bytes`);
+    } catch (error) { void reader?.cancel().catch(() => {}); throw error; }
+    finally { clearTimeout(timer); stop?.removeEventListener("abort", broken); await file.end(); }
     return size;
   }
 
-  async image(id: string, body: Response): Promise<Upload> {
+  async image(id: string, body: Response, arrival: Arrival = {}): Promise<Upload> {
     const raw = this.path(id, `${newId()}.tmp`), ready = `${newId()}.jpg`;
     this.free(id);
     await mkdir(this.path(id), { recursive: true });
     try {
-      await this.receive(body, raw);
+      await this.receive(body, raw, arrival);
       await picture(raw, this.path(id, ready)).catch((error) => { throw new UploadError("no-picture", (error as Error).message); });
     } finally { await rm(raw, { force: true }); }
     return this.setCover(id, ready);
@@ -109,7 +128,7 @@ export class Uploads implements Source {
           const track = upload.tracks.find((one) => one.id === entry?.id);
           if (!track) return [];
           const start = entry.start === undefined ? track.start : Number(entry.start), end = entry.end === undefined ? track.end : entry.end === null ? null : Number(entry.end);
-          if (!(start >= 0) || !((end ?? track.seconds) <= track.seconds + 0.5) || !((end ?? track.seconds) - start >= 1)) throw new UploadError("bad-range");
+          if (!(start >= 0) || !((end ?? track.seconds) <= track.seconds + 0.5) || !((end ?? track.seconds) - start >= Math.min(1, track.seconds))) throw new UploadError("bad-range");
           return [{ ...track, start, end, title: typeof entry.title === "string" && entry.title.trim() ? entry.title.trim().slice(0, 120) : track.title }];
         });
         patch.tracks = [...new Map([...wanted, ...upload.tracks.filter((track) => !wanted.some((one) => one.id === track.id))].map((track) => [track.id, track])).values()];
@@ -165,7 +184,8 @@ export class Uploads implements Source {
   private async work(id: string, stop: AbortSignal): Promise<void> {
     const upload = this.need(id), all = upload.tracks.reduce((sum, track) => sum + track.seconds, 0), left: string[] = [];
     let done = 0;
-    for (const track of upload.tracks) {
+    try {
+     for (const track of upload.tracks) {
       stop.throwIfAborted();
       const key = keyOf(upload, track), source = this.path(id, `${track.id}.${track.ext}`);
       const show = (part: number) => this.store.saveUpload({ ...upload, progress: Math.min(0.99, (done + part * track.seconds) / all) });
@@ -182,12 +202,16 @@ export class Uploads implements Source {
       }
       done += track.seconds;
       show(0);
+     }
+     stop.throwIfAborted();
+     const finished: Upload = { ...upload, state: "done", progress: 1 };
+     this.store.saveUpload(finished);
+     await this.shelf.ready(finished);
+    } finally {
+      // Also when it stops halfway: what was replaced by then is not needed any more.
+      const used = new Set(this.store.uploads().find((entry) => entry.id === id)?.tracks.map((track) => track.made?.file));
+      for (const file of left) if (!used.has(file)) await rm(this.path(id, file), { force: true });
     }
-    stop.throwIfAborted();
-    const finished: Upload = { ...upload, state: "done", progress: 1 };
-    this.store.saveUpload(finished);
-    await this.shelf.ready(finished);
-    for (const file of left) await rm(this.path(id, file), { force: true });
   }
 
   // From here on: what the shelf asks every source.
