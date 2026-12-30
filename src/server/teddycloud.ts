@@ -1,5 +1,7 @@
 /** Client for the TeddyCloud HTTP API. TeddyCloud itself stays unmodified. */
 
+import { post, SendTimeout } from "./send.ts";
+
 export interface Box { id: string; name: string; model: string; online: boolean }
 export interface ChipContent {
   source: string; tonie_model: string; live: boolean; nocloud: boolean; hide: boolean; claimed: boolean; cloud_auth: string;
@@ -136,11 +138,16 @@ export class TeddyCloud {
     await this.request(`/api/dirCreate?${LIBRARY}`, { method: "POST", body: path });
   }
 
-  async upload(dir: string, name: string, data: Blob): Promise<void> {
-    const form = new FormData();
-    // A file on disk would be streamed in chunks, which TeddyCloud refuses. So it is read first.
-    form.append(name, new File([await data.arrayBuffer()], name));
-    await this.request(`/api/fileUpload?path=${escapePath(dir)}&${LIBRARY}`, { method: "POST", body: form }, 280_000);
+  /** Piece by piece, so a long audiobook does not have to fit into memory. */
+  async upload(dir: string, name: string, data: Blob, timeoutMs = 280_000): Promise<void> {
+    const path = "/api/fileUpload", border = `teddygator-${crypto.randomUUID()}`, field = name.replace(/["\r\n]/g, encodeURIComponent);
+    const head = new TextEncoder().encode(`--${border}\r\nContent-Disposition: form-data; name="${field}"; filename="${field}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+    const tail = new TextEncoder().encode(`\r\n--${border}--\r\n`);
+    const body = async function* () { yield head; yield* data.stream() as unknown as AsyncIterable<Uint8Array>; yield tail; };
+    let status: number;
+    try { status = await post(`${this.url}${path}?path=${escapePath(dir)}&${LIBRARY}`, `multipart/form-data; boundary=${border}`, head.length + data.size + tail.length, body(), timeoutMs); }
+    catch (error) { throw new TeddyCloudError(error instanceof SendTimeout ? "busy" : "unreachable", `TeddyCloud did not take the file: ${(error as Error).message}`); }
+    if (status > 299) throw new TeddyCloudError("rejected", `${path} answered ${status}`);
   }
 
   /** TeddyCloud goes on when nobody waits any more. It stops at the next source that is gone. */

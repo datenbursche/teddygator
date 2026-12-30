@@ -2,10 +2,15 @@
 
 Newest first. Written for people who use TeddyGator, not for the commit log.
 
+## 0.17.1 – 2026-12-30
+
+### Fixed
+- **Long audiobooks no longer need their size in memory several times over:** files go to TeddyCloud piece by piece. With a file of 300 MB the peak fell from about 635 MB to about 60 MB, which matters on small machines and with a memory limit for the container.
+
 ## Plugin for TeddyCloud 1.0.0 – 2026-12-30
 
 ### Added
-- **TeddyGator in the menu of TeddyCloud:** a small plugin opens TeddyGator from there. It asks for the address once, looks whether TeddyGator answers, and says so if not. Download and instructions are in `teddycloud-plugin`, also for a TeddyCloud in Docker that has no folder for plugins yet. TeddyGator itself stays at 0.17.0, there is nothing to update.
+- **TeddyGator in the menu of TeddyCloud:** a small plugin opens TeddyGator from there. It asks for the address once, looks whether TeddyGator answers, and says so if not. Download and instructions are in `teddycloud-plugin`, also for a TeddyCloud in Docker that has no folder for plugins yet. It works with 0.17.0 and later.
 
 ## 0.17.0 – 2026-12-30
 
