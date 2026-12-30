@@ -92,6 +92,10 @@ docker run -d --name teddygator --restart unless-stopped -e TZ=Europe/Berlin \
 
 Then open `http://<server>:8099` and enter the address of your TeddyCloud. If TeddyCloud runs in Docker on the same machine, do not use `localhost` for it, but the address of the machine in your network. Setting up, proxy, updates, a forgotten password and what to do when something does not work are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
+### In the menu of TeddyCloud
+
+A small plugin adds TeddyGator to the menu of TeddyCloud, so one click there opens it. Download [teddygator.zip](teddycloud-plugin/teddygator.zip) and follow the [three steps](teddycloud-plugin/README.md).
+
 ## How it is built
 
 Bun and TypeScript, SQLite for its own data, Preact for the pages. One process, no build step.

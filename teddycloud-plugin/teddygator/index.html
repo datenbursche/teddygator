@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeddyGator</title>
+<style>
+@font-face{font-family:"Baloo 2";font-weight:400 800;font-display:swap;src:url(baloo-2-latin-wght-normal.woff2) format("woff2")}
+@font-face{font-family:"Hanken Grotesk";font-weight:100 900;font-display:swap;src:url(hanken-grotesk-latin-wght-normal.woff2) format("woff2")}
+/* Colours, type and spacing: DESIGN.md of TeddyGator */
+:root{--primary:#e5af60;--on-primary:#1e332c;--panel:#1e332c;--canvas:#2f5146;--ink:#fbf4dc;--muted:#c9d8c8;--outline:#7fa393;--warning:#f2c684;color-scheme:dark}
+[data-theme=light]{--panel:#fffaea;--canvas:#f3e8c0;--ink:#1e332c;--muted:#4a6156;--outline:#6a8779;--warning:#7d4a00;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;padding:22px 0;background:transparent;color:var(--ink);font:400 17px/1.4 "Hanken Grotesk",system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:32px 22px;background:var(--panel);border-radius:28px;text-align:center}
+img{display:block;height:180px;margin:0 auto 14px}
+h1{margin:0 0 8px;font:700 24px/1.2 "Baloo 2","Hanken Grotesk",sans-serif}
+p{margin:0 0 22px;color:var(--muted);overflow-wrap:anywhere}
+label{display:block;margin-bottom:8px;text-align:left;font-weight:600}
+input{width:100%;min-height:52px;padding:8px 14px;border:2px solid var(--outline);border-radius:18px;background:var(--canvas);color:var(--ink);font:inherit}
+.error{margin:8px 0 0;color:var(--warning);text-align:left}
+.row{display:flex;flex-wrap:wrap;justify-content:center;gap:14px;margin-top:22px}
+button{min-height:52px;padding:8px 26px;border:2px solid var(--outline);border-radius:26px;background:transparent;color:var(--ink);font:700 18px/1.2 "Baloo 2","Hanken Grotesk",sans-serif;cursor:pointer;white-space:nowrap}
+button.main{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
+:focus-visible{outline:3px solid var(--primary);outline-offset:3px}
+</style>
+</head>
+<body>
+<main>
+  <img src="wave.png" alt="">
+  <section id="opening" aria-live="polite" hidden>
+    <h1 data-t="opening"></h1>
+    <p id="where"></p>
+    <div class="row"><button type="button" data-do="change" data-t="change"></button></div>
+  </section>
+  <section id="silent" aria-live="polite" hidden>
+    <h1 data-t="silent"></h1>
+    <p id="silentText"></p>
+    <div class="row"><button type="button" class="main" data-do="retry" data-t="retry"></button><button type="button" data-do="anyway" data-t="anyway"></button><button type="button" data-do="change" data-t="change"></button></div>
+  </section>
+  <form id="setup" novalidate hidden>
+    <h1 data-t="setup"></h1>
+    <p data-t="setupText"></p>
+    <label for="address" data-t="address"></label>
+    <input id="address" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="error">
+    <p class="error" id="error" role="alert" hidden></p>
+    <div class="row"><button class="main" data-t="save"></button></div>
+  </form>
+</main>
+<script src="script.js"></script>
+</body>
+</html>

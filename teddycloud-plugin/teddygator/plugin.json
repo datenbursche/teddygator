@@ -1,0 +1,9 @@
+{
+  "pluginName": "TeddyGator",
+  "description": "Opens TeddyGator, a friendly helper that puts audiobooks, music and your own recordings on chips and prints the labels. TeddyGator has to run in your home network already.",
+  "author": "datenbursche",
+  "version": "1.0.0",
+  "pluginHomepage": "https://github.com/datenbursche/teddygator",
+  "teddyCloudSection": "home",
+  "icon": "BookOutlined"
+}
