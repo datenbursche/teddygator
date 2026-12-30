@@ -5,7 +5,7 @@ Newest first. Written for people who use TeddyGator, not for the commit log.
 ## Plugin for TeddyCloud 1.0.0 – 2026-12-30
 
 ### Added
-- **TeddyGator in the menu of TeddyCloud:** a small plugin opens TeddyGator from there. It asks for the address once, looks whether TeddyGator answers, and says so if not. Download and instructions are in `teddycloud-plugin`. TeddyGator itself stays at 0.17.0, there is nothing to update.
+- **TeddyGator in the menu of TeddyCloud:** a small plugin opens TeddyGator from there. It asks for the address once, looks whether TeddyGator answers, and says so if not. Download and instructions are in `teddycloud-plugin`, also for a TeddyCloud in Docker that has no folder for plugins yet. TeddyGator itself stays at 0.17.0, there is nothing to update.
 
 ## 0.17.0 – 2026-12-30
 

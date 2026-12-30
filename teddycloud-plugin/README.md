@@ -5,8 +5,12 @@ A small plugin that adds "TeddyGator" to TeddyCloud. It only opens the page: Ted
 ## Install
 
 1. Download [teddygator.zip](teddygator.zip).
-2. Unzip it into the folder `data/www/plugins` of your TeddyCloud, so that `data/www/plugins/teddygator/plugin.json` exists. With Docker that is the folder or volume mounted at `/teddycloud/data/www`. If your TeddyCloud can add plugins on its page (Community, Plugins), you can also choose the file there.
+2. Unzip it into the folder `data/www/plugins` of your TeddyCloud, so that `data/www/plugins/teddygator/plugin.json` exists. With Docker that is the folder or volume mounted at `/teddycloud/data/www/plugins`, see below. If your TeddyCloud can add plugins on its page (Community, Plugins), you can also choose the file there.
 3. Reload TeddyCloud. "TeddyGator" is now in the menu of the home page and under Community, Plugins.
+
+### No plugins folder in Docker?
+
+The Docker example of TeddyCloud mounts one, older set-ups often do not. Then add a folder of your server at `/teddycloud/data/www/plugins`, for example `-v /path/to/teddycloud/plugins:/teddycloud/data/www/plugins` (on Unraid: edit the container, "Add another Path"), and unzip the plugin into that folder. Without it the plugin is gone after the next update of TeddyCloud.
 
 ## Use
 
